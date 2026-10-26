@@ -1,3 +1,4 @@
+import 'react-native-url-polyfill/auto';
 import React, { useState, useEffect } from 'react';
 import {
   StyleSheet,
@@ -9,21 +10,64 @@ import {
   ActivityIndicator,
   Alert,
   TextInput,
-  SafeAreaView,
   StatusBar,
   Dimensions,
   Platform,
+  Modal,
 } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
-import * as Location from 'expo-location';
-import { Sparkles, Shirt, PlusCircle, Trash2, RefreshCw, Sun, CloudRain, Wind, Droplets, Check, Palette } from 'lucide-react-native';
+import {
+  Sparkles,
+  Shirt,
+  PlusCircle,
+  Trash2,
+  RefreshCw,
+  Sun,
+  CloudRain,
+  Wind,
+  Droplets,
+  Check,
+  Palette,
+  CalendarDays,
+  ThumbsUp,
+  ThumbsDown,
+  Star,
+  CalendarCheck,
+  X,
+  ChevronRight,
+  Plus,
+} from 'lucide-react-native';
 
-import { getClothes, addCloth, deleteCloth, uploadClothImage, isSupabaseConfigured } from './src/services/supabase';
+import {
+  getClothes,
+  addCloth,
+  deleteCloth,
+  uploadClothImage,
+  uploadClothAssets,
+  isSupabaseConfigured,
+  saveOutfit,
+  updateOutfit,
+  markOutfitWorn,
+  unmarkOutfitWorn,
+  getPreferenceSignals,
+  getOutfitState,
+} from './src/services/supabase';
 import { fetchWeatherData } from './src/services/weather';
 import { removeBackground } from './src/services/removeBg';
 import { analyzeGarmentWithGemini, recommendOutfitWithGemini } from './src/services/gemini';
+import HistoryScreen from './src/screens/HistoryScreen';
 
 const { width } = Dimensions.get('window');
+
+const INITIAL_GARMENT_FORM = {
+  category: 'top',
+  subcategory: '',
+  primary_color: '',
+  color_hex: '#3B82F6',
+  season: 'all_season',
+  style: 'casual',
+};
 
 const CATEGORIES = [
   { id: 'all', label: 'Tümü' },
@@ -31,7 +75,17 @@ const CATEGORIES = [
   { id: 'bottom', label: 'Alt Giyim' },
   { id: 'outerwear', label: 'Dış Giyim' },
   { id: 'shoes', label: 'Ayakkabı' },
+  { id: 'accessory', label: 'Aksesuar' },
 ];
+
+const CATEGORY_LABELS = {
+  top: 'Üst Giyim',
+  bottom: 'Alt Giyim',
+  outerwear: 'Dış Giyim',
+  shoes: 'Ayakkabı',
+  accessory: 'Aksesuar',
+  other: 'Kıyafet',
+};
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('outfit'); // 'outfit' | 'wardrobe' | 'add'
@@ -49,19 +103,26 @@ export default function App() {
   const [recommendedOutfit, setRecommendedOutfit] = useState(null);
   const [loadingOutfit, setLoadingOutfit] = useState(false);
 
+  // Kombin eylemleri durumu
+  const [savedOutfitId, setSavedOutfitId] = useState(null);
+  const [outfitFeedback, setOutfitFeedback] = useState(null); // 'liked' | 'disliked' | null
+  const [isOutfitFavorite, setIsOutfitFavorite] = useState(false);
+  const [wornToday, setWornToday] = useState(false);
+  const [actionLoading, setActionLoading] = useState(false);
+
+  // Parça seçici modal durumu
+  const [pickerModalVisible, setPickerModalVisible] = useState(false);
+  const [pickerItemIndex, setPickerItemIndex] = useState(null);
+  const [pickerMode, setPickerMode] = useState('swap'); // 'swap' | 'add'
+  const [pickerCategory, setPickerCategory] = useState(null);
+
   // Kıyafet ekleme formu
   const [pickedImage, setPickedImage] = useState(null);
   const [processedImage, setProcessedImage] = useState(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingStatus, setProcessingStatus] = useState('');
-  const [garmentForm, setGarmentForm] = useState({
-    category: 'top',
-    subcategory: '',
-    primary_color: '',
-    color_hex: '#3B82F6',
-    season: 'all_season',
-    style: 'casual',
-  });
+  const [garmentForm, setGarmentForm] = useState(INITIAL_GARMENT_FORM);
+
 
   // İlk yüklemede Hava Durumu ve Gardırobu çek
   useEffect(() => {
@@ -79,11 +140,31 @@ export default function App() {
       let lat = 41.0082;
       let lon = 28.9784;
 
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status === 'granted') {
-        const loc = await Location.getCurrentPositionAsync({});
-        lat = loc.coords.latitude;
-        lon = loc.coords.longitude;
+      // Konum alınamazsa (kapalı, izin yok, zaman aşımı) varsayılan konumla devam et
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status === 'granted') {
+          let timer;
+          const timeoutPromise = new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Konum zaman aşımı (5s)')), 5000);
+          });
+          try {
+            const loc =
+              (await Location.getLastKnownPositionAsync()) ||
+              (await Promise.race([
+                Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+                timeoutPromise,
+              ]));
+            if (loc) {
+              lat = loc.coords.latitude;
+              lon = loc.coords.longitude;
+            }
+          } finally {
+            if (timer) clearTimeout(timer);
+          }
+        }
+      } catch (locErr) {
+        console.warn('Konum alınamadı, varsayılan konum kullanılıyor:', locErr.message || locErr);
       }
       const data = await fetchWeatherData(lat, lon);
       setWeather(data);
@@ -114,14 +195,243 @@ export default function App() {
       return;
     }
     setLoadingOutfit(true);
+    // Yeni kombin gelince eylem durumlarını sıfırla
+    setSavedOutfitId(null);
+    setOutfitFeedback(null);
+    setIsOutfitFavorite(false);
+    setWornToday(false);
+
     try {
+      let preferences = null;
+      try {
+        preferences = await getPreferenceSignals();
+      } catch (e) {
+        console.warn('Tercih sinyalleri alınamadı:', e);
+      }
+
       const currentWeather = weather || (await fetchWeatherData());
-      const outfit = await recommendOutfitWithGemini(listToUse, currentWeather);
+      const outfit = await recommendOutfitWithGemini(listToUse, currentWeather, preferences);
       setRecommendedOutfit(outfit);
     } catch (err) {
       Alert.alert('Hata', 'Kombin oluşturulurken bir sorun çıktı: ' + err.message);
     } finally {
       setLoadingOutfit(false);
+    }
+  };
+
+  // İlk eylemde kombini veritabanına kaydet
+  const ensureOutfitSaved = async () => {
+    if (savedOutfitId) return savedOutfitId;
+    if (!recommendedOutfit) return null;
+    try {
+      const saved = await saveOutfit(recommendedOutfit, weather);
+      if (saved && saved.id) {
+        setSavedOutfitId(saved.id);
+        return saved.id;
+      }
+    } catch (err) {
+      console.warn('Kombin ilk kaydı başarısız:', err);
+      throw err;
+    }
+    return null;
+  };
+
+  const handleFeedback = async (type) => {
+    if (actionLoading) return;
+    setActionLoading(true);
+    try {
+      const outfitId = await ensureOutfitSaved();
+      if (!outfitId) return;
+
+      const newFeedback = outfitFeedback === type ? null : type;
+      await updateOutfit(outfitId, { feedback: newFeedback });
+      setOutfitFeedback(newFeedback);
+    } catch (err) {
+      Alert.alert('Hata', 'Geri bildirim kaydedilemedi: ' + err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleToggleFavorite = async () => {
+    if (actionLoading) return;
+    setActionLoading(true);
+    try {
+      const outfitId = await ensureOutfitSaved();
+      if (!outfitId) return;
+
+      const newFav = !isOutfitFavorite;
+      await updateOutfit(outfitId, { is_favorite: newFav });
+      setIsOutfitFavorite(newFav);
+    } catch (err) {
+      Alert.alert('Hata', 'Favori durumu kaydedilemedi: ' + err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleToggleWornToday = async () => {
+    if (actionLoading) return;
+    setActionLoading(true);
+    try {
+      const outfitId = await ensureOutfitSaved();
+      if (!outfitId) return;
+
+      if (wornToday) {
+        await unmarkOutfitWorn(outfitId);
+        setWornToday(false);
+      } else {
+        await markOutfitWorn(outfitId);
+        setWornToday(true);
+      }
+    } catch (err) {
+      Alert.alert('Hata', 'Giyim durumu kaydedilemedi: ' + err.message);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // Geçmiş sekmesinden bir değişiklik (favoriden çıkarma veya giyim silme) olduğunda yerel state'i güncelle
+  const handleOutfitChanged = async (changedOutfitId) => {
+    if (savedOutfitId && changedOutfitId === savedOutfitId) {
+      try {
+        const state = await getOutfitState(savedOutfitId);
+        if (state) {
+          setOutfitFeedback(state.feedback);
+          setIsOutfitFavorite(state.isFavorite);
+          setWornToday(state.wornToday);
+        }
+      } catch (err) {
+        console.warn('Kombin durumu yenilenirken hata:', err.message || err);
+      }
+    }
+  };
+
+  // Başka sekmeden (ör. Geçmiş) günün kombini sekmesine dönüldüğünde son durumu veritabanından yenile
+  useEffect(() => {
+    if (activeTab === 'outfit' && savedOutfitId) {
+      getOutfitState(savedOutfitId)
+        .then((state) => {
+          if (state) {
+            setOutfitFeedback(state.feedback);
+            setIsOutfitFavorite(state.isFavorite);
+            setWornToday(state.wornToday);
+          }
+        })
+        .catch((err) => {
+          console.warn('Kombin durumu yenilenirken hata:', err.message || err);
+        });
+    }
+  }, [activeTab, savedOutfitId]);
+
+  // Parça güncellemesini veritabanına ve state'e uygula (G19, G21, G25, G27)
+  const applyItemsUpdate = async (newSelectedItems) => {
+    if (savedOutfitId) {
+      setActionLoading(true);
+      try {
+        const newItemIds = newSelectedItems.map((i) => i.id);
+        await updateOutfit(savedOutfitId, {
+          item_ids: newItemIds,
+          feedback: null,
+          source: 'edited',
+        });
+        setOutfitFeedback(null);
+        setRecommendedOutfit((prev) => ({
+          ...prev,
+          selectedItems: newSelectedItems,
+          isEdited: true,
+          source: 'edited',
+        }));
+      } catch (err) {
+        Alert.alert('Hata', 'Kombin güncellenirken sorun oluştu: ' + err.message);
+      } finally {
+        setActionLoading(false);
+      }
+    } else {
+      setRecommendedOutfit((prev) => ({
+        ...prev,
+        selectedItems: newSelectedItems,
+        isEdited: true,
+        source: 'edited',
+      }));
+    }
+  };
+
+  // Parça seçici modalı aç (Değiştirme modu)
+  const openItemPicker = (index) => {
+    setPickerMode('swap');
+    setPickerItemIndex(index);
+    if (recommendedOutfit?.selectedItems?.[index]) {
+      setPickerCategory(recommendedOutfit.selectedItems[index].category);
+    }
+    setPickerModalVisible(true);
+  };
+
+  // Kombine eklenebilir kategoriler listesi (Dış giyim/ayakkabı en fazla 1, aksesuar çoklu)
+  const getAddableCategories = () => {
+    if (!recommendedOutfit?.selectedItems) return [];
+    const hasOuterwear = recommendedOutfit.selectedItems.some((i) => i.category === 'outerwear');
+    const hasShoes = recommendedOutfit.selectedItems.some((i) => i.category === 'shoes');
+    const addable = [];
+    if (!hasOuterwear) addable.push({ id: 'outerwear', label: 'Dış Giyim' });
+    if (!hasShoes) addable.push({ id: 'shoes', label: 'Ayakkabı' });
+    addable.push({ id: 'accessory', label: 'Aksesuar' });
+    return addable;
+  };
+
+  // Parça ekleme modalını aç (Ekleme modu)
+  const openAddPicker = () => {
+    const addable = getAddableCategories();
+    setPickerMode('add');
+    setPickerItemIndex(null);
+    if (addable.length === 1) {
+      setPickerCategory(addable[0].id);
+    } else {
+      setPickerCategory(null);
+    }
+    setPickerModalVisible(true);
+  };
+
+  // Kombinden parça çıkar (Dış giyim, ayakkabı ve aksesuar için; üst ve alt çıkarılamaz)
+  const handleRemoveOutfitItem = async (index) => {
+    if (!recommendedOutfit?.selectedItems) return;
+    const itemToRemove = recommendedOutfit.selectedItems[index];
+    if (!itemToRemove) return;
+    if (itemToRemove.category === 'top' || itemToRemove.category === 'bottom') return;
+
+    const newSelectedItems = recommendedOutfit.selectedItems.filter((_, i) => i !== index);
+    await applyItemsUpdate(newSelectedItems);
+  };
+
+  // Modaldan seçilen kıyafeti kombine uygula
+  const handleSelectItem = async (selectedCloth) => {
+    if (!recommendedOutfit || !recommendedOutfit.selectedItems) {
+      setPickerModalVisible(false);
+      return;
+    }
+
+    if (pickerMode === 'swap') {
+      if (pickerItemIndex === null) {
+        setPickerModalVisible(false);
+        return;
+      }
+
+      const currentItem = recommendedOutfit.selectedItems[pickerItemIndex];
+      // Şu anki parçaya dokunulursa sadece pencere kapansın, değişiklik yapılmasın
+      if (currentItem && currentItem.id === selectedCloth.id) {
+        setPickerModalVisible(false);
+        return;
+      }
+
+      setPickerModalVisible(false);
+      const newSelectedItems = [...recommendedOutfit.selectedItems];
+      newSelectedItems[pickerItemIndex] = selectedCloth;
+      await applyItemsUpdate(newSelectedItems);
+    } else {
+      // Ekleme modu: seçilen kıyafet selectedItems'ın sonuna eklenir
+      setPickerModalVisible(false);
+      const newSelectedItems = [...recommendedOutfit.selectedItems, selectedCloth];
+      await applyItemsUpdate(newSelectedItems);
     }
   };
 
@@ -149,9 +459,8 @@ export default function App() {
       : ImagePicker.launchImageLibraryAsync;
 
     const result = await pickerFn({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      allowsEditing: true,
-      aspect: [1, 1],
+      mediaTypes: ['images'],
+      allowsEditing: false,
       quality: 0.8,
     });
 
@@ -175,14 +484,19 @@ export default function App() {
       setProcessingStatus('2/2: Gemini AI kıyafeti ve renkleri inceliyor...');
       const tags = await analyzeGarmentWithGemini(cleanUri);
 
-      setGarmentForm({
-        category: tags.category || 'top',
-        subcategory: tags.subcategory || 'Kıyafet',
-        primary_color: tags.primary_color || 'Bilinmiyor',
-        color_hex: tags.color_hex || '#3B82F6',
-        season: tags.season || 'all_season',
-        style: tags.style || 'casual',
-      });
+      if (!tags) {
+        setGarmentForm(INITIAL_GARMENT_FORM);
+        Alert.alert('AI Analizi Yapılamadı', 'Kıyafet bilgilerini aşağıdan elle girebilirsin.');
+      } else {
+        setGarmentForm({
+          category: tags.category || 'top',
+          subcategory: tags.subcategory || 'Kıyafet',
+          primary_color: tags.primary_color || 'Bilinmiyor',
+          color_hex: tags.color_hex || '#3B82F6',
+          season: tags.season || 'all_season',
+          style: tags.style || 'casual',
+        });
+      }
     } catch (err) {
       Alert.alert('Analiz Uyarısı', 'AI analizi sırasında sorun oluştu, bilgileri manuel girebilirsiniz.');
     } finally {
@@ -199,27 +513,45 @@ export default function App() {
     }
 
     setIsProcessing(true);
-    setProcessingStatus('Görsel buluta yükleniyor...');
+    setProcessingStatus('Görsel buluta yükleniyor (önizleme hazırlanıyor)...');
     try {
       const finalLocalUri = processedImage || pickedImage;
-      const cloudImageUrl = await uploadClothImage(finalLocalUri);
-
-      const newClothData = {
-        image_url: cloudImageUrl,
-        category: garmentForm.category,
-        subcategory: garmentForm.subcategory || 'Genel Parça',
-        primary_color: garmentForm.primary_color || 'Standart',
-        color_hex: garmentForm.color_hex || '#4B5563',
-        season: garmentForm.season,
-        style: garmentForm.style,
-      };
 
       if (isSupabaseConfigured()) {
+        const assets = await uploadClothAssets({
+          cleanUri: finalLocalUri,
+          originalUri: pickedImage,
+        });
+
+        const newClothData = {
+          image_url: assets.image_url,
+          thumb_url: assets.thumb_url,
+          original_url: assets.original_url,
+          category: garmentForm.category,
+          subcategory: garmentForm.subcategory || 'Genel Parça',
+          primary_color: garmentForm.primary_color || 'Standart',
+          color_hex: garmentForm.color_hex || '#4B5563',
+          season: garmentForm.season,
+          style: garmentForm.style,
+        };
+
         const savedItem = await addCloth(newClothData);
         setClothes((prev) => [savedItem, ...prev]);
       } else {
         // Supabase yoksa yerel state'e ekle
-        const mockItem = { ...newClothData, id: String(Date.now()), created_at: new Date().toISOString() };
+        const mockItem = {
+          image_url: finalLocalUri,
+          thumb_url: finalLocalUri,
+          original_url: pickedImage,
+          category: garmentForm.category,
+          subcategory: garmentForm.subcategory || 'Genel Parça',
+          primary_color: garmentForm.primary_color || 'Standart',
+          color_hex: garmentForm.color_hex || '#4B5563',
+          season: garmentForm.season,
+          style: garmentForm.style,
+          id: String(Date.now()),
+          created_at: new Date().toISOString(),
+        };
         setClothes((prev) => [mockItem, ...prev]);
       }
 
@@ -227,6 +559,7 @@ export default function App() {
       // Formu sıfırla ve gardırop sekmesine geç
       setPickedImage(null);
       setProcessedImage(null);
+      setGarmentForm(INITIAL_GARMENT_FORM);
       setActiveTab('wardrobe');
     } catch (err) {
       Alert.alert('Kayıt Hatası', err.message);
@@ -264,9 +597,44 @@ export default function App() {
     ? clothes
     : clothes.filter((c) => c.category === selectedCategory);
 
+  // Parça seçici modal için aktif parça ve uygun kıyafetler (G21, G25)
+  const currentPickingItem =
+    pickerMode === 'swap' && pickerItemIndex !== null && recommendedOutfit?.selectedItems
+      ? recommendedOutfit.selectedItems[pickerItemIndex]
+      : null;
+
+  const currentPickingCategory = currentPickingItem?.category;
+  const activeCategory = pickerMode === 'swap' ? currentPickingCategory : pickerCategory;
+  const pickerCategoryTitle = activeCategory
+    ? CATEGORY_LABELS[activeCategory] || 'Kıyafet'
+    : 'Kıyafet';
+
+  const currentOutfitItemIds = new Set(
+    recommendedOutfit?.selectedItems ? recommendedOutfit.selectedItems.map((i) => i.id) : []
+  );
+
+  const otherOutfitItemIds = new Set(
+    recommendedOutfit?.selectedItems
+      ? recommendedOutfit.selectedItems
+          .filter((_, i) => i !== pickerItemIndex)
+          .map((i) => i.id)
+      : []
+  );
+
+  const categoryAvailableClothes = activeCategory
+    ? clothes.filter((c) => {
+        if (c.category !== activeCategory) return false;
+        if (pickerMode === 'add') {
+          return !currentOutfitItemIds.has(c.id);
+        }
+        return !otherOutfitItemIds.has(c.id);
+      })
+    : [];
+
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#F8FAFC" />
+    <SafeAreaProvider>
+      <SafeAreaView style={styles.container}>
+        <StatusBar barStyle="dark-content" backgroundColor="#F8FAFC" />
 
       {/* Üst Başlık (Header) */}
       <View style={styles.header}>
@@ -321,16 +689,28 @@ export default function App() {
             <View style={styles.sectionHeader}>
               <View style={styles.sectionTitleRow}>
                 <Sparkles size={20} color="#6366F1" />
-                <Text style={styles.sectionTitle}>Günün Akıllı Kombini</Text>
+                <Text style={styles.sectionTitle} numberOfLines={1}>Günün Akıllı Kombini</Text>
               </View>
-              <TouchableOpacity
-                style={styles.refreshButton}
-                onPress={() => handleGenerateOutfit()}
-                disabled={loadingOutfit || clothes.length === 0}
-              >
-                <RefreshCw size={16} color="#4F46E5" />
-                <Text style={styles.refreshButtonText}>Yeniden Öner</Text>
-              </TouchableOpacity>
+              <View style={styles.sectionActionsRow}>
+                {recommendedOutfit && (
+                  <TouchableOpacity
+                    style={styles.addPieceIconButton}
+                    onPress={openAddPicker}
+                    disabled={loadingOutfit || actionLoading}
+                    accessibilityLabel="Kombine parça ekle"
+                  >
+                    <Plus size={18} color="#4F46E5" />
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity
+                  style={styles.refreshButton}
+                  onPress={() => handleGenerateOutfit()}
+                  disabled={loadingOutfit || clothes.length === 0}
+                >
+                  <RefreshCw size={16} color="#4F46E5" />
+                  <Text style={styles.refreshButtonText}>Yeniden Öner</Text>
+                </TouchableOpacity>
+              </View>
             </View>
 
             {/* Kombin Kartı */}
@@ -342,19 +722,152 @@ export default function App() {
             ) : recommendedOutfit ? (
               <View style={styles.outfitContainer}>
                 <Text style={styles.outfitTitle}>{recommendedOutfit.title}</Text>
+                {recommendedOutfit.source === 'rules' && (
+                  <Text style={styles.rulesNotice}>
+                    AI şu an kullanılamıyor, basit kurallarla önerildi.
+                  </Text>
+                )}
+                {recommendedOutfit.isEdited && (
+                  <Text style={styles.rulesNotice}>
+                    Bu kombini sen düzenledin.
+                  </Text>
+                )}
 
                 {/* Kombin Kıyafetleri Görsel Kolajı */}
                 <View style={styles.outfitCollage}>
-                  {recommendedOutfit.selectedItems.map((item, index) => (
-                    <View key={item.id || index} style={styles.outfitItemCard}>
-                      <Image source={{ uri: item.image_url }} style={styles.outfitItemImage} resizeMode="contain" />
-                      <View style={styles.outfitItemBadge}>
-                        <View style={[styles.colorDot, { backgroundColor: item.color_hex || '#6366F1' }]} />
-                        <Text style={styles.outfitItemBadgeText} numberOfLines={1}>{item.subcategory || item.category}</Text>
+                  {recommendedOutfit.selectedItems.map((item, index) => {
+                    const canRemove = item.category === 'outerwear' || item.category === 'shoes' || item.category === 'accessory';
+
+                    return (
+                      <View key={item.id || index} style={styles.outfitItemCard}>
+                        {/* Çıkar Butonu (Dış giyim, ayakkabı ve aksesuar için; sol üst köşe) */}
+                        {canRemove && (
+                          <TouchableOpacity
+                            style={styles.removeItemBtn}
+                            onPress={() => handleRemoveOutfitItem(index)}
+                            disabled={actionLoading}
+                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                          >
+                            <X size={14} color="#EF4444" />
+                          </TouchableOpacity>
+                        )}
+
+                        <Image source={{ uri: item.thumb_url || item.image_url }} style={styles.outfitItemImage} resizeMode="contain" />
+
+                        {/* Değiştir Butonu (Sağ üst köşe) */}
+                        <TouchableOpacity
+                          style={styles.swapItemBtn}
+                          onPress={() => openItemPicker(index)}
+                          disabled={actionLoading}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        >
+                          <RefreshCw size={14} color="#4F46E5" />
+                        </TouchableOpacity>
+
+                        <View style={styles.outfitItemBadge}>
+                          <View style={[styles.colorDot, { backgroundColor: item.color_hex || '#6366F1' }]} />
+                          <Text style={styles.outfitItemBadgeText} numberOfLines={1}>{item.subcategory || item.category}</Text>
+                        </View>
                       </View>
-                    </View>
-                  ))}
+                    );
+                  })}
                 </View>
+
+                {/* Kombin Eylemleri (Beğendim, Beğenmedim, Favori, Bugün Giydim) */}
+                {isSupabaseConfigured() && (
+                  <View style={styles.outfitActionsRow}>
+                    <TouchableOpacity
+                      style={[
+                        styles.actionButton,
+                        outfitFeedback === 'liked' && styles.actionButtonActiveLike,
+                      ]}
+                      onPress={() => handleFeedback('liked')}
+                      disabled={actionLoading}
+                    >
+                      <ThumbsUp
+                        size={16}
+                        color={outfitFeedback === 'liked' ? '#2563EB' : '#64748B'}
+                        fill={outfitFeedback === 'liked' ? '#2563EB' : 'none'}
+                      />
+                      <Text
+                        style={[
+                          styles.actionButtonText,
+                          outfitFeedback === 'liked' && styles.actionButtonTextActiveLike,
+                        ]}
+                      >
+                        Beğendim
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[
+                        styles.actionButton,
+                        outfitFeedback === 'disliked' && styles.actionButtonActiveDislike,
+                      ]}
+                      onPress={() => handleFeedback('disliked')}
+                      disabled={actionLoading}
+                    >
+                      <ThumbsDown
+                        size={16}
+                        color={outfitFeedback === 'disliked' ? '#EF4444' : '#64748B'}
+                        fill={outfitFeedback === 'disliked' ? '#EF4444' : 'none'}
+                      />
+                      <Text
+                        style={[
+                          styles.actionButtonText,
+                          outfitFeedback === 'disliked' && styles.actionButtonTextActiveDislike,
+                        ]}
+                      >
+                        Beğenmedim
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[
+                        styles.actionButton,
+                        isOutfitFavorite && styles.actionButtonActiveFav,
+                      ]}
+                      onPress={handleToggleFavorite}
+                      disabled={actionLoading}
+                    >
+                      <Star
+                        size={16}
+                        color={isOutfitFavorite ? '#EAB308' : '#64748B'}
+                        fill={isOutfitFavorite ? '#EAB308' : 'none'}
+                      />
+                      <Text
+                        style={[
+                          styles.actionButtonText,
+                          isOutfitFavorite && styles.actionButtonTextActiveFav,
+                        ]}
+                      >
+                        Favori
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[
+                        styles.actionButton,
+                        wornToday && styles.actionButtonActiveWorn,
+                      ]}
+                      onPress={handleToggleWornToday}
+                      disabled={actionLoading}
+                    >
+                      <CalendarCheck
+                        size={16}
+                        color={wornToday ? '#10B981' : '#64748B'}
+                      />
+                      <Text
+                        style={[
+                          styles.actionButtonText,
+                          wornToday && styles.actionButtonTextActiveWorn,
+                        ]}
+                      >
+                        Bugün Giydim
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
 
                 {/* Stil ve İklim Nedenleri (AI Gerekçeleri) */}
                 <View style={styles.reasoningCard}>
@@ -399,20 +912,27 @@ export default function App() {
         {/* Gardırobum Sekmesi */}
         {activeTab === 'wardrobe' && (
           <View style={styles.wardrobeContainer}>
-            {/* Kategori Filtre Butonları */}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.categoryScroll}>
-              {CATEGORIES.map((cat) => (
-                <TouchableOpacity
-                  key={cat.id}
-                  style={[styles.categoryPill, selectedCategory === cat.id && styles.categoryPillActive]}
-                  onPress={() => setSelectedCategory(cat.id)}
-                >
-                  <Text style={[styles.categoryPillText, selectedCategory === cat.id && styles.categoryPillTextActive]}>
-                    {cat.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
+            {/* Kategori Filtre Butonları (G24: Kesilme düzeltmesi) */}
+            <View style={styles.categoryBar}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={{ flexGrow: 0 }}
+                contentContainerStyle={styles.categoryScrollContent}
+              >
+                {CATEGORIES.map((cat) => (
+                  <TouchableOpacity
+                    key={cat.id}
+                    style={[styles.categoryPill, selectedCategory === cat.id && styles.categoryPillActive]}
+                    onPress={() => setSelectedCategory(cat.id)}
+                  >
+                    <Text style={[styles.categoryPillText, selectedCategory === cat.id && styles.categoryPillTextActive]}>
+                      {cat.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
 
             <View style={styles.wardrobeInfoRow}>
               <Text style={styles.wardrobeCountText}>Toplam {filteredClothes.length} parça</Text>
@@ -433,7 +953,7 @@ export default function App() {
                 {filteredClothes.map((item) => (
                   <View key={item.id} style={styles.clothCard}>
                     <View style={styles.clothImageContainer}>
-                      <Image source={{ uri: item.image_url }} style={styles.clothImage} resizeMode="contain" />
+                      <Image source={{ uri: item.thumb_url || item.image_url }} style={styles.clothImage} resizeMode="contain" />
                       <TouchableOpacity style={styles.deleteButton} onPress={() => handleDeleteCloth(item)}>
                         <Trash2 size={16} color="#EF4444" />
                       </TouchableOpacity>
@@ -498,14 +1018,14 @@ export default function App() {
 
               <Text style={styles.inputLabel}>Kategori</Text>
               <View style={styles.categoryRadioGroup}>
-                {['top', 'bottom', 'outerwear', 'shoes'].map((cat) => (
+                {['top', 'bottom', 'outerwear', 'shoes', 'accessory'].map((cat) => (
                   <TouchableOpacity
                     key={cat}
                     style={[styles.radioPill, garmentForm.category === cat && styles.radioPillActive]}
                     onPress={() => setGarmentForm({ ...garmentForm, category: cat })}
                   >
                     <Text style={[styles.radioPillText, garmentForm.category === cat && styles.radioPillTextActive]}>
-                      {cat === 'top' ? 'Üst' : cat === 'bottom' ? 'Alt' : cat === 'outerwear' ? 'Dış Giyim' : 'Ayakkabı'}
+                      {cat === 'top' ? 'Üst' : cat === 'bottom' ? 'Alt' : cat === 'outerwear' ? 'Dış Giyim' : cat === 'shoes' ? 'Ayakkabı' : 'Aksesuar'}
                     </Text>
                   </TouchableOpacity>
                 ))}
@@ -543,6 +1063,11 @@ export default function App() {
             </View>
           </ScrollView>
         )}
+
+        {/* Geçmiş Sekmesi */}
+        {activeTab === 'history' && (
+          <HistoryScreen clothes={clothes} onOutfitChanged={handleOutfitChanged} />
+        )}
       </View>
 
       {/* Alt Gezinme Çubuğu (Bottom Navigation Bar) */}
@@ -570,8 +1095,160 @@ export default function App() {
           <PlusCircle size={22} color={activeTab === 'add' ? '#4F46E5' : '#94A3B8'} />
           <Text style={[styles.navLabel, activeTab === 'add' && styles.navLabelActive]}>Kıyafet Ekle</Text>
         </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.navTab, activeTab === 'history' && styles.navTabActive]}
+          onPress={() => setActiveTab('history')}
+        >
+          <CalendarDays size={22} color={activeTab === 'history' ? '#4F46E5' : '#94A3B8'} />
+          <Text style={[styles.navLabel, activeTab === 'history' && styles.navLabelActive]}>Geçmiş</Text>
+        </TouchableOpacity>
       </View>
+
+      {/* Parça Seçici Modal */}
+      <Modal
+        visible={pickerModalVisible}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={() => setPickerModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          {/* Arka plana dokununca kapanır; liste ayrı katmanda olduğu için kaydırma engellenmez */}
+          <TouchableOpacity
+            style={StyleSheet.absoluteFill}
+            activeOpacity={1}
+            onPress={() => setPickerModalVisible(false)}
+          />
+          <View style={styles.modalSheet}>
+            {/* Modal Başlığı */}
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>
+                {pickerMode === 'add' && !pickerCategory
+                  ? 'Kategori Seç'
+                  : `${pickerCategoryTitle} ${pickerMode === 'add' ? 'Ekle' : 'Seç'}`}
+              </Text>
+              <TouchableOpacity
+                onPress={() => setPickerModalVisible(false)}
+                style={styles.modalCloseBtn}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <X size={20} color="#64748B" />
+              </TouchableOpacity>
+            </View>
+
+            {/* Ekleme Modunda Kategori Seçimi (Kategori henüz seçilmediyse) */}
+            {pickerMode === 'add' && !pickerCategory ? (
+              <View style={styles.categorySelectList}>
+                {getAddableCategories().map((cat) => (
+                  <TouchableOpacity
+                    key={cat.id}
+                    style={styles.categorySelectItem}
+                    onPress={() => setPickerCategory(cat.id)}
+                  >
+                    <Text style={styles.categorySelectItemText}>{cat.label}</Text>
+                    <ChevronRight size={18} color="#94A3B8" />
+                  </TouchableOpacity>
+                ))}
+              </View>
+            ) : (
+              <>
+                {/* Ekleme modunda birden fazla eklenebilir kategori varsa üst filtre şeridi */}
+                {pickerMode === 'add' && getAddableCategories().length > 1 && (
+                  <View style={styles.modalCategoryFilterRow}>
+                    {getAddableCategories().map((cat) => (
+                      <TouchableOpacity
+                        key={cat.id}
+                        style={[
+                          styles.modalCatPill,
+                          pickerCategory === cat.id && styles.modalCatPillActive,
+                        ]}
+                        onPress={() => setPickerCategory(cat.id)}
+                      >
+                        <Text
+                          style={[
+                            styles.modalCatPillText,
+                            pickerCategory === cat.id && styles.modalCatPillTextActive,
+                          ]}
+                        >
+                          {cat.label}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
+
+                {/* 3 Sütunlu Kıyafet Listesi */}
+                <ScrollView
+                  contentContainerStyle={styles.modalGrid}
+                  showsVerticalScrollIndicator={false}
+                >
+                  {categoryAvailableClothes.map((item) => {
+                    const isCurrent = pickerMode === 'swap' && item.id === currentPickingItem?.id;
+
+                    return (
+                      <TouchableOpacity
+                        key={item.id}
+                        style={[
+                          styles.pickerCard,
+                          isCurrent && styles.pickerCardCurrent,
+                        ]}
+                        onPress={() => handleSelectItem(item)}
+                      >
+                        {isCurrent && (
+                          <View style={styles.currentBadge}>
+                            <Text style={styles.currentBadgeText}>Şu an</Text>
+                          </View>
+                        )}
+                        <Image
+                          source={{ uri: item.thumb_url || item.image_url }}
+                          style={styles.pickerImage}
+                          resizeMode="contain"
+                        />
+                        <View style={styles.pickerInfoRow}>
+                          <View
+                            style={[
+                              styles.colorDot,
+                              { backgroundColor: item.color_hex || '#4F46E5' },
+                            ]}
+                          />
+                          <Text
+                            style={styles.pickerSubcategoryText}
+                            numberOfLines={1}
+                          >
+                            {item.subcategory || item.category}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+
+                {/* Kategoride başka seçenek yoksa not */}
+                {pickerMode === 'swap' && categoryAvailableClothes.length <= 1 && (
+                  <Text style={styles.modalEmptyNotice}>
+                    Bu kategoride başka kıyafetin yok.
+                  </Text>
+                )}
+                {pickerMode === 'add' && categoryAvailableClothes.length === 0 && (
+                  <Text style={styles.modalEmptyNotice}>
+                    Bu kategoride eklenecek kıyafetin yok.
+                  </Text>
+                )}
+              </>
+            )}
+
+            {/* Vazgeç Butonu */}
+            <TouchableOpacity
+              style={styles.modalCancelBtn}
+              onPress={() => setPickerModalVisible(false)}
+            >
+              <Text style={styles.modalCancelBtnText}>Vazgeç</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
+  </SafeAreaProvider>
   );
 }
 
@@ -582,7 +1259,7 @@ const styles = StyleSheet.create({
   },
   header: {
     paddingHorizontal: 20,
-    paddingTop: Platform.OS === 'android' ? 40 : 10,
+    paddingTop: 10,
     paddingBottom: 12,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
@@ -689,12 +1366,28 @@ const styles = StyleSheet.create({
   sectionTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flex: 1,
+    marginRight: 8,
   },
   sectionTitle: {
     fontSize: 17,
     fontWeight: '700',
     color: '#0F172A',
     marginLeft: 6,
+    flexShrink: 1,
+  },
+  sectionActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  addPieceIconButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#EEF2FF',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   refreshButton: {
     flexDirection: 'row',
@@ -729,6 +1422,13 @@ const styles = StyleSheet.create({
     color: '#1E293B',
     marginBottom: 14,
   },
+  rulesNotice: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: -8,
+    marginBottom: 12,
+    fontStyle: 'italic',
+  },
   outfitCollage: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -744,6 +1444,45 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     borderWidth: 1,
     borderColor: '#F1F5F9',
+    position: 'relative',
+  },
+  removeItemBtn: {
+    position: 'absolute',
+    top: 6,
+    left: 6,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.12,
+    shadowRadius: 2,
+    elevation: 3,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    zIndex: 10,
+  },
+  swapItemBtn: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.12,
+    shadowRadius: 2,
+    elevation: 3,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    zIndex: 10,
   },
   outfitItemImage: {
     width: '100%',
@@ -861,17 +1600,21 @@ const styles = StyleSheet.create({
   wardrobeContainer: {
     flex: 1,
   },
-  categoryScroll: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    flexGrow: 0,
+  categoryBar: {
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: '#E2E8F0',
+  },
+  categoryScrollContent: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    alignItems: 'center',
   },
   categoryPill: {
+    justifyContent: 'center',
+    minHeight: 34,
     paddingHorizontal: 14,
-    paddingVertical: 6,
+    paddingVertical: 8,
     borderRadius: 20,
     backgroundColor: '#F1F5F9',
     marginRight: 8,
@@ -881,6 +1624,7 @@ const styles = StyleSheet.create({
   },
   categoryPillText: {
     fontSize: 13,
+    lineHeight: 18,
     color: '#475569',
     fontWeight: '500',
   },
@@ -1079,8 +1823,10 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   radioPill: {
+    justifyContent: 'center',
+    minHeight: 32,
     paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingVertical: 7,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#CBD5E1',
@@ -1093,6 +1839,7 @@ const styles = StyleSheet.create({
   },
   radioPillText: {
     fontSize: 12,
+    lineHeight: 16,
     color: '#475569',
   },
   radioPillTextActive: {
@@ -1116,6 +1863,65 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     marginLeft: 6,
+  },
+
+  // Kombin Eylem Butonları (Beğendim, Beğenmedim, Favori, Bugün Giydim)
+  outfitActionsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 6,
+    marginTop: 14,
+    marginBottom: 8,
+  },
+  actionButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: 10,
+    paddingHorizontal: 2,
+    borderRadius: 10,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  actionButtonActiveLike: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#93C5FD',
+  },
+  actionButtonActiveDislike: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FCA5A5',
+  },
+  actionButtonActiveFav: {
+    backgroundColor: '#FEFCE8',
+    borderColor: '#FDE047',
+  },
+  actionButtonActiveWorn: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#6EE7B7',
+  },
+  actionButtonText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  actionButtonTextActiveLike: {
+    color: '#2563EB',
+    fontWeight: '700',
+  },
+  actionButtonTextActiveDislike: {
+    color: '#EF4444',
+    fontWeight: '700',
+  },
+  actionButtonTextActiveFav: {
+    color: '#CA8A04',
+    fontWeight: '700',
+  },
+  actionButtonTextActiveWorn: {
+    color: '#059669',
+    fontWeight: '700',
   },
 
   // Alt Gezinme Çubuğu (Bottom Navigation)
@@ -1142,5 +1948,155 @@ const styles = StyleSheet.create({
   navLabelActive: {
     color: '#4F46E5',
     fontWeight: '700',
+  },
+
+  // Parça Seçici Modal Stilleri
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: Platform.OS === 'ios' ? 34 : 20,
+    maxHeight: '75%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 16,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  modalTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  modalCloseBtn: {
+    padding: 4,
+  },
+  modalGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    paddingBottom: 10,
+  },
+  pickerCard: {
+    width: (width - 40 - 20) / 3,
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    padding: 8,
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    position: 'relative',
+    marginBottom: 4,
+  },
+  pickerCardCurrent: {
+    borderColor: '#4F46E5',
+    backgroundColor: '#EEF2FF',
+  },
+  currentBadge: {
+    position: 'absolute',
+    top: 4,
+    left: 4,
+    backgroundColor: '#4F46E5',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    zIndex: 5,
+  },
+  currentBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 9,
+    fontWeight: '700',
+  },
+  pickerImage: {
+    width: '100%',
+    height: 70,
+    marginTop: 6,
+  },
+  pickerInfoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 6,
+    width: '100%',
+    justifyContent: 'center',
+  },
+  pickerSubcategoryText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#334155',
+    flexShrink: 1,
+  },
+  modalEmptyNotice: {
+    fontSize: 13,
+    color: '#64748B',
+    textAlign: 'center',
+    marginTop: 8,
+    marginBottom: 12,
+    fontStyle: 'italic',
+  },
+  categorySelectList: {
+    paddingVertical: 10,
+  },
+  categorySelectItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    marginBottom: 10,
+  },
+  categorySelectItemText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#1E293B',
+  },
+  modalCategoryFilterRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 14,
+  },
+  modalCatPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: '#F1F5F9',
+  },
+  modalCatPillActive: {
+    backgroundColor: '#4F46E5',
+  },
+  modalCatPillText: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: '#64748B',
+  },
+  modalCatPillTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '600',
+  },
+  modalCancelBtn: {
+    backgroundColor: '#F1F5F9',
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+    marginTop: 8,
+  },
+  modalCancelBtnText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#475569',
   },
 });

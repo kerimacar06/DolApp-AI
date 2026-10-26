@@ -1,5 +1,7 @@
+import * as FileSystem from 'expo-file-system/legacy';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 
+const GEMINI_MODELS = ['gemini-3.5-flash', 'gemini-3.5-flash-lite'];
 const GEMINI_API_KEY = process.env.EXPO_PUBLIC_GEMINI_API_KEY || '';
 
 const isGeminiConfigured = () => {
@@ -14,37 +16,64 @@ const getGenAI = () => {
   return new GoogleGenerativeAI(GEMINI_API_KEY);
 };
 
+// Modelleri sırayla deneyen zaman aşımlı yardımcı fonksiyon
+const generateWithFallback = async (genAI, request, timeouts = [30000]) => {
+  let lastError = null;
+  for (let i = 0; i < GEMINI_MODELS.length; i++) {
+    const modelName = GEMINI_MODELS[i];
+    const timeoutMs = Array.isArray(timeouts)
+      ? (timeouts[i] !== undefined ? timeouts[i] : timeouts[timeouts.length - 1])
+      : timeouts;
+    try {
+      const model = genAI.getGenerativeModel(
+        { model: modelName },
+        { timeout: timeoutMs }
+      );
+      const result = await model.generateContent(request);
+      return result;
+    } catch (err) {
+      lastError = err;
+      const status = err.status;
+      // 503, 429, 500 veya zaman aşımı/ağ hatası (status yok/undefined) ise sıradaki modeli dene
+      const isRetryable = !status || status === 503 || status === 429 || status === 500;
+      if (isRetryable) {
+        console.warn(`Gemini modeli (${modelName}) başarısız oldu (status: ${status || 'zaman aşımı/ağ'}), sıradaki model deneniyor:`, err.message);
+        continue;
+      }
+      // Diğer hatalarda (400, 403, 404 vb.) hemen fırlat
+      throw err;
+    }
+  }
+  throw lastError;
+};
+
 // --- 1. Kıyafet Görseli Analizi (Otomatik Etiketleme) ---
 
 export const analyzeGarmentWithGemini = async (imageUri) => {
   if (!isGeminiConfigured()) {
-    console.warn('Gemini API anahtarı girilmemiş. Varsayılan akıllı etiketler atanıyor.');
-    return {
-      category: 'top',
-      subcategory: 'Tişört / Üst',
-      primary_color: 'Mavi',
-      color_hex: '#2563EB',
-      secondary_color: 'Beyaz',
-      season: 'all_season',
-      style: 'casual'
-    };
+    console.warn('Gemini API anahtarı girilmemiş.');
+    return null;
   }
 
   try {
     const genAI = getGenAI();
-    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
 
-    // Görseli base64 formatına çevirme
-    const res = await fetch(imageUri);
-    const blob = await res.blob();
-    const base64Data = await new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const base64 = reader.result.split(',')[1];
-        resolve(base64);
-      };
-      reader.readAsDataURL(blob);
-    });
+    // Görseli ve MIME türünü belirleme
+    let mimeType = 'image/jpeg';
+    let base64Data = '';
+    if (imageUri.startsWith('data:')) {
+      const match = imageUri.match(/^data:([^;]+);base64,/);
+      if (match) {
+        mimeType = match[1];
+      }
+      base64Data = imageUri.split(',')[1];
+    } else {
+      const lowerUri = imageUri.toLowerCase();
+      mimeType = lowerUri.endsWith('.png') ? 'image/png' : 'image/jpeg';
+      base64Data = await FileSystem.readAsStringAsync(imageUri, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+    }
 
     const prompt = `Bu kıyafet fotoğrafını incele ve moda uzmanı gibi analiz et.
 Yalnızca ve yalnızca aşağıdaki JSON formatında saf bir JSON çıktısı ver (başka hiçbir metin veya markdown tırnağı yazma):
@@ -58,38 +87,29 @@ Yalnızca ve yalnızca aşağıdaki JSON formatında saf bir JSON çıktısı ve
   "style": "casual" | "formal" | "sporty"
 }`;
 
-    const result = await model.generateContent([
+    const result = await generateWithFallback(genAI, [
       prompt,
       {
         inlineData: {
           data: base64Data,
-          mimeType: 'image/png',
+          mimeType: mimeType,
         },
       },
-    ]);
+    ], [25000, 35000]);
 
     const responseText = result.response.text();
     // JSON bloğunu temizleme
     const cleanJson = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
     return JSON.parse(cleanJson);
   } catch (error) {
-    console.error('Gemini kıyafet analizi hatası:', error);
-    // Güvenli fallback
-    return {
-      category: 'top',
-      subcategory: 'Günlük Kıyafet',
-      primary_color: 'Siyah',
-      color_hex: '#111827',
-      secondary_color: '',
-      season: 'all_season',
-      style: 'casual'
-    };
+    console.warn('Gemini kıyafet analizi hatası:', error.message || error);
+    return null;
   }
 };
 
 // --- 2. İklim & Renk Duyarlı Kombin Motoru ---
 
-export const recommendOutfitWithGemini = async (wardrobeItems, weatherData) => {
+export const recommendOutfitWithGemini = async (wardrobeItems, weatherData, preferences = null) => {
   if (!wardrobeItems || wardrobeItems.length === 0) {
     return null;
   }
@@ -102,7 +122,6 @@ export const recommendOutfitWithGemini = async (wardrobeItems, weatherData) => {
 
   try {
     const genAI = getGenAI();
-    const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
 
     // Kıyafetlerin özetini hazırlayalım
     const itemsSummary = wardrobeItems.map((item) => ({
@@ -115,13 +134,59 @@ export const recommendOutfitWithGemini = async (wardrobeItems, weatherData) => {
       style: item.style
     }));
 
+    // Kullanıcı tercihleri bölümü
+    let preferencesSection = '';
+    if (preferences) {
+      const wardrobeIds = new Set(wardrobeItems.map((i) => i.id));
+      const prefLines = [];
+
+      if (preferences.liked && preferences.liked.length > 0) {
+        const relevantLiked = preferences.liked
+          .filter((p) => p.item_ids && p.item_ids.some((id) => wardrobeIds.has(id)))
+          .map((p) => `- "${p.title}": [${p.item_ids.filter((id) => wardrobeIds.has(id)).join(', ')}]`);
+        if (relevantLiked.length > 0) {
+          prefLines.push(`Daha Önce Beğenilen Kombinler:\n${relevantLiked.join('\n')}`);
+        }
+      }
+
+      if (preferences.disliked && preferences.disliked.length > 0) {
+        const relevantDisliked = preferences.disliked
+          .filter((p) => p.item_ids && p.item_ids.some((id) => wardrobeIds.has(id)))
+          .map((p) => `- "${p.title}": [${p.item_ids.filter((id) => wardrobeIds.has(id)).join(', ')}]`);
+        if (relevantDisliked.length > 0) {
+          prefLines.push(`Beğenilmeyen Kombinler (Bu kombinasyonu aynen tekrar önerme):\n${relevantDisliked.join('\n')}`);
+        }
+      }
+
+      if (preferences.recentlyWornOutfits && preferences.recentlyWornOutfits.length > 0) {
+        const lines = preferences.recentlyWornOutfits
+          .map((ids) => ids.filter((id) => wardrobeIds.has(id)))
+          .filter((ids) => ids.length > 0)
+          .map((ids) => `- [${ids.join(', ')}]`);
+        if (lines.length > 0) {
+          prefLines.push(`Son 7 Günde Giyilen Kombinler:\n${lines.join('\n')}`);
+        }
+      }
+
+      if (preferences.recentlyWornTopIds && preferences.recentlyWornTopIds.length > 0) {
+        const topIds = preferences.recentlyWornTopIds.filter((id) => wardrobeIds.has(id));
+        if (topIds.length > 0) {
+          prefLines.push(`Son 2 Günde Giyilen Üst Parçalar (id listesi):\n[${topIds.join(', ')}]`);
+        }
+      }
+
+      if (prefLines.length > 0) {
+        preferencesSection = `\n\nKULLANICI TERCİHLERİ:\n${prefLines.join('\n\n')}`;
+      }
+    }
+
     const prompt = `Sen profesyonel bir stilist ve moda danışmanısın.
 Görevin, kullanıcının gardırobundaki mevcut kıyafetlerden BUGÜNKÜ HAVA DURUMUNA ve RENK UYUMU KURALLARINA göre en şık kombini seçmek.
 
 HAVA DURUMU:
 - Sıcaklık: ${weatherData.temperature}°C (Hissedilen: ${weatherData.apparentTemperature}°C)
 - Durum: ${weatherData.label} (${weatherData.condition})
-- Yağış: ${weatherData.precipitation} mm, Rüzgar: ${weatherData.windSpeed} km/s
+- Yağış: ${weatherData.precipitation} mm, Rüzgar: ${weatherData.windSpeed} km/s${preferencesSection}
 
 KULLANICININ GARDIROBU (Mevcut Parçalar):
 ${JSON.stringify(itemsSummary, null, 2)}
@@ -132,6 +197,9 @@ KURALLAR:
 3. Varsa 1 'shoes' (ayakkabı) ekle.
 4. RENK UYUMU: Parçaların renkleri birbiriyle estetik olarak uyumlu olmalı (Örn: Nötr + Vurgu renk, monokromatik kontrast veya tamamlayıcı renkler).
 5. Yalnızca gardıropta listelenen kıyafetlerin "id" değerlerini kullan.
+6. Beğenilen kombinlerdeki renk ve tarz eğilimlerine yakın seçim yap.
+7. Beğenilmeyen kombini aynen tekrar önerme.
+8. Son 7 günde giyilen kombinlerden birini aynen tekrar önerme. Son 2 günde giyilen üst parçaları mümkünse kullanma; başka uygun üst yoksa kullanabilirsin.
 
 Lütfen SADECE aşağıdaki JSON formatında yanıt ver (başka metin ekleme):
 {
@@ -142,7 +210,7 @@ Lütfen SADECE aşağıdaki JSON formatında yanıt ver (başka metin ekleme):
   "styling_tips": "Kullanıcıya özel pratik bir stil veya aksesuar ipucu"
 }`;
 
-    const result = await model.generateContent(prompt);
+    const result = await generateWithFallback(genAI, prompt, [35000, 45000]);
     const text = result.response.text();
     const cleanJson = text.replace(/```json/g, '').replace(/```/g, '').trim();
     const parsed = JSON.parse(cleanJson);
@@ -151,6 +219,7 @@ Lütfen SADECE aşağıdaki JSON formatında yanıt ver (başka metin ekleme):
     const selectedItems = wardrobeItems.filter((i) => parsed.selected_item_ids.includes(i.id));
 
     return {
+      source: 'ai',
       title: parsed.title || 'Günün Önerilen Kombini',
       weather_reasoning: parsed.weather_reasoning || 'Bugünkü hava şartlarına göre seçildi.',
       color_reasoning: parsed.color_reasoning || 'Renkler estetik olarak dengelendi.',
@@ -158,7 +227,7 @@ Lütfen SADECE aşağıdaki JSON formatında yanıt ver (başka metin ekleme):
       selectedItems: selectedItems.length > 0 ? selectedItems : wardrobeItems.slice(0, 2),
     };
   } catch (error) {
-    console.error('Gemini kombin önerisi hatası:', error);
+    console.warn('Gemini kombin önerisi hatası:', error.message || error);
     return generateRuleBasedOutfit(wardrobeItems, weatherData);
   }
 };
@@ -186,6 +255,7 @@ const generateRuleBasedOutfit = (items, weather) => {
   const finalItems = selected.length > 0 ? selected : items.slice(0, 2);
 
   return {
+    source: 'rules',
     title: `${weather.label} İçin Günün Kombini`,
     weather_reasoning: `Hava ${weather.temperature}°C olduğu için günün sıcaklığına uygun parçalar eşleştirildi.`,
     color_reasoning: 'Gardırobunuzdaki parçalar dengeli renk tonlarıyla eşleştirildi.',
