@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+mobile/node_modules/
+
+# Expo
+.expo/
+mobile/.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Environment variables & secrets
+.env
+.env*.local
+mobile/.env
+mobile/.env*.local
+!.env.example
+!mobile/.env.example
+
+# Native / Builds
+ios/
+android/
+mobile/ios/
+mobile/android/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro & Logs
+.metro-health-check*
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# OS files
+.DS_Store
+Thumbs.db

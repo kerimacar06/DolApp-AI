@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "DolApp AI",
+    "slug": "dolapp-ai",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Kıyafetlerinizin fotoğrafını çekip dijital gardırobunuza eklemek için kamera izni gereklidir.",
+        "NSPhotoLibraryUsageDescription": "Gardırobunuza kıyafet eklemek için galeri erişim izni gereklidir.",
+        "NSLocationWhenInUseUsageDescription": "Bulunduğunuz konuma göre anlık hava durumu ve kombini önermek için konum izni gereklidir."
+      }
+    },
+    "android": {
+      "permissions": [
+        "CAMERA",
+        "READ_EXTERNAL_STORAGE",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION"
+      ],
+      "adaptiveIcon": {
+        "backgroundColor": "#EEF2FF",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    }
+  }
+}
