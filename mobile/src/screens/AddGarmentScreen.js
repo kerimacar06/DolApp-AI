@@ -155,6 +155,9 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
           subcategory: tags.subcategory || 'Kıyafet',
           primary_color: tags.primary_color || 'Bilinmiyor',
           color_hex: tags.color_hex || '#3B82F6',
+          secondary_color: tags.secondary_color || '',
+          secondary_color_hex: tags.secondary_color_hex || '',
+          pattern: tags.pattern || 'solid',
           season: tags.season || 'all_season',
           style: tags.style || 'casual',
         });

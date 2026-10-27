@@ -2,7 +2,7 @@
 -- DolApp AI: Supabase Veritabanı ve Depolama (Storage) Şeması
 -- ==========================================================
 -- YENİ KURULUM: Bu dosyayı Supabase Dashboard -> SQL Editor alanına yapıştırıp "Run" ile
--- tek seferde çalıştırın. Bu dosya migration 001 ve 002'yi de içerir; onları ayrıca
+-- tek seferde çalıştırın. Bu dosya migration 001–004'ü de içerir; onları ayrıca
 -- çalıştırmanıza gerek yoktur.
 -- MEVCUT KURULUM: Dosya birden fazla kez çalıştırılabilir (idempotent); eksik olanı ekler.
 
@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS public.clothes (
     subcategory TEXT,                                         -- Tişört, Kazak, Kot Pantolon, Mont, vb.
     primary_color TEXT,                                       -- Türkçe renk adı: Mavi, Siyah vb.
     color_hex TEXT,                                           -- Renk kodu: #1B2A4A
-    secondary_color TEXT,
+    secondary_color TEXT,                                     -- Çok renkli kıyafette ikinci renk (yoksa boş)
     season TEXT CHECK (season IN ('winter', 'summer', 'autumn', 'spring', 'all_season')),
     style TEXT DEFAULT 'casual',                              -- casual, formal, sporty
     is_favorite BOOLEAN DEFAULT false,
@@ -29,6 +29,15 @@ CREATE TABLE IF NOT EXISTS public.clothes (
 ALTER TABLE public.clothes
     ADD COLUMN IF NOT EXISTS thumb_url TEXT,
     ADD COLUMN IF NOT EXISTS original_url TEXT;
+
+-- (migration 004) Çok renkli ve desenli kıyafetler: ikincil rengin kodu ve desen
+ALTER TABLE public.clothes
+    ADD COLUMN IF NOT EXISTS secondary_color_hex TEXT,
+    ADD COLUMN IF NOT EXISTS pattern TEXT NOT NULL DEFAULT 'solid';
+ALTER TABLE public.clothes DROP CONSTRAINT IF EXISTS clothes_pattern_check;
+ALTER TABLE public.clothes
+    ADD CONSTRAINT clothes_pattern_check
+    CHECK (pattern IN ('solid', 'striped', 'plaid', 'colorblock', 'patterned'));
 
 -- Kombinler
 CREATE TABLE IF NOT EXISTS public.outfits (

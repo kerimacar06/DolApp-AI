@@ -14,6 +14,7 @@ import {
 import { X, Check } from 'lucide-react-native';
 import GarmentForm, { normalizeGarmentForm } from './GarmentForm';
 import { updateCloth } from '../services/supabase';
+import { INITIAL_GARMENT_FORM } from '../theme';
 
 export default function EditGarmentModal({
   visible,
@@ -21,14 +22,7 @@ export default function EditGarmentModal({
   onClose,
   onSave,
 }) {
-  const [form, setForm] = useState({
-    category: 'top',
-    subcategory: '',
-    primary_color: '',
-    color_hex: '#3B82F6',
-    season: 'all_season',
-    style: 'casual',
-  });
+  const [form, setForm] = useState(INITIAL_GARMENT_FORM);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -38,6 +32,9 @@ export default function EditGarmentModal({
         subcategory: cloth.subcategory || '',
         primary_color: cloth.primary_color || '',
         color_hex: cloth.color_hex || '#3B82F6',
+        secondary_color: cloth.secondary_color || '',
+        secondary_color_hex: cloth.secondary_color_hex || '',
+        pattern: cloth.pattern || 'solid',
         season: cloth.season || 'all_season',
         style: cloth.style || 'casual',
       });

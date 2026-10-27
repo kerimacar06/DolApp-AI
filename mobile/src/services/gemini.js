@@ -1,5 +1,6 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { PATTERN_OPTIONS } from '../theme';
 
 const GEMINI_MODELS = ['gemini-3.5-flash', 'gemini-3.5-flash-lite'];
 const GEMINI_API_KEY = process.env.EXPO_PUBLIC_GEMINI_API_KEY || '';
@@ -54,6 +55,10 @@ const VALID_CATEGORIES = ['top', 'bottom', 'outerwear', 'shoes', 'accessory'];
 const VALID_SEASONS = ['winter', 'summer', 'autumn', 'spring', 'all_season'];
 const VALID_STYLES = ['casual', 'formal', 'sporty'];
 const HEX_REGEX = /^#[0-9A-Fa-f]{6}$/;
+const VALID_PATTERNS = PATTERN_OPTIONS.map((o) => o.id);
+
+const cleanText = (v) => (typeof v === 'string' ? v.trim() : '');
+const cleanHex = (v) => (typeof v === 'string' && HEX_REGEX.test(v.trim()) ? v.trim() : '');
 
 const normalizeTags = (raw) => {
   if (!raw || typeof raw !== 'object') return null;
@@ -65,16 +70,23 @@ const normalizeTags = (raw) => {
 
   const season = typeof raw.season === 'string' ? raw.season.toLowerCase().trim() : '';
   const style = typeof raw.style === 'string' ? raw.style.toLowerCase().trim() : '';
-  const colorHex = typeof raw.color_hex === 'string' && HEX_REGEX.test(raw.color_hex.trim())
-    ? raw.color_hex.trim()
-    : '#9CA3AF';
+  const colorHex = cleanHex(raw.color_hex) || '#9CA3AF';
+  const primaryColor = cleanText(raw.primary_color);
+  const pattern = cleanText(raw.pattern).toLowerCase();
+
+  // Çok renkli kıyafet: ikincil renk ana renkle aynıysa ya da adı yoksa yok sayılır
+  let secondaryColor = cleanText(raw.secondary_color);
+  if (secondaryColor.toLocaleLowerCase('tr-TR') === primaryColor.toLocaleLowerCase('tr-TR')) secondaryColor = '';
+  const secondaryHex = secondaryColor ? cleanHex(raw.secondary_color_hex) : '';
 
   return {
     category,
     subcategory: typeof raw.subcategory === 'string' ? raw.subcategory.trim() : '',
-    primary_color: typeof raw.primary_color === 'string' ? raw.primary_color.trim() : '',
+    primary_color: primaryColor,
     color_hex: colorHex,
-    secondary_color: typeof raw.secondary_color === 'string' ? raw.secondary_color.trim() : '',
+    secondary_color: secondaryColor,
+    secondary_color_hex: secondaryHex,
+    pattern: VALID_PATTERNS.includes(pattern) ? pattern : 'solid',
     season: VALID_SEASONS.includes(season) ? season : 'all_season',
     style: VALID_STYLES.includes(style) ? style : 'casual',
   };
@@ -113,12 +125,16 @@ Yalnızca ve yalnızca aşağıdaki JSON formatında saf bir JSON çıktısı ve
 {
   "category": "top" | "bottom" | "outerwear" | "shoes" | "accessory",
   "subcategory": "Kıyafetin türü (Örn: Kazak, Tişört, Kot Pantolon, Kumaş Pantolon, Trençkot, Sneaker, Bot)",
-  "primary_color": "Türkçe ana renk adı (Örn: Lacivert, Siyah, Bej, Haki, Kırmızı)",
+  "primary_color": "Kıyafette en çok yer kaplayan rengin Türkçe adı (Örn: Lacivert, Siyah, Bej, Haki, Kırmızı)",
   "color_hex": "#HexRenkKodu (Örn: #1E3A8A)",
-  "secondary_color": "Varsa ikincil renk adı veya boş",
+  "secondary_color": "Kıyafette belirgin ikinci bir renk varsa (çizgi, ekose, parçalı renk, baskı) Türkçe adı; yoksa boş metin",
+  "secondary_color_hex": "İkinci rengin #HexRenkKodu; yoksa boş metin",
+  "pattern": "solid" | "striped" | "plaid" | "colorblock" | "patterned",
   "season": "winter" | "summer" | "autumn" | "spring" | "all_season",
   "style": "casual" | "formal" | "sporty"
-}`;
+}
+Desen: solid = düz/tek renk, striped = çizgili, plaid = ekose/kareli, colorblock = büyük renk blokları (ör. iki renkli mont), patterned = baskılı/desenli (çiçekli, puantiyeli, grafik baskı).
+Küçük logo, düğme, fermuar ve dikiş ikinci renk sayılmaz; bu durumda secondary_color boş ve pattern "solid" olur.`;
 
     const result = await generateWithFallback(genAI, [
       prompt,
@@ -173,6 +189,9 @@ export const recommendOutfitWithGemini = async (wardrobeItems, weatherData, pref
       subcategory: item.subcategory,
       color: item.primary_color,
       hex: item.color_hex,
+      // Çok renkli/desenli parçalarda ek bilgi; düz parçalarda alan hiç gönderilmez (JSON'da undefined düşer)
+      secondary_color: item.secondary_color || undefined,
+      pattern: item.pattern && item.pattern !== 'solid' ? item.pattern : undefined,
       season: item.season,
       style: item.style
     }));
@@ -243,7 +262,7 @@ KURALLAR:
 1. Kombinde mutlaka 1 'top' (üst giyim) ve 1 'bottom' (alt giyim) seç.
 2. Sıcaklık şu an ya da GÜNÜN GERİ KALANINDA 18°C'den düşükse veya yağış varsa/bekleniyorsa gardıropta varsa 1 'outerwear' (dış giyim/mont/ceket/hırka) ekle. Kullanıcı gün boyu dışarıda kalabilir: şu an hava güzel olsa bile akşam yağmur ya da belirgin soğuma bekleniyorsa bunu dikkate al, weather_reasoning'de saatini belirterek açıkla; yağış bekleniyorsa styling_tips'te şemsiye almayı hatırlat.
 3. Varsa 1 'shoes' (ayakkabı) ekle.
-4. RENK UYUMU: Parçaların renkleri birbiriyle estetik olarak uyumlu olmalı (Örn: Nötr + Vurgu renk, monokromatik kontrast veya tamamlayıcı renkler).
+4. RENK UYUMU: Parçaların renkleri birbiriyle estetik olarak uyumlu olmalı (Örn: Nötr + Vurgu renk, monokromatik kontrast veya tamamlayıcı renkler). "secondary_color" alanı olan parça çok renklidir: iki rengini de hesaba kat ve diğer parçaları bu renklerden biriyle uyumlu ya da nötr seç. "pattern" alanı olan parça desenlidir (striped = çizgili, plaid = ekose, colorblock = parçalı renk, patterned = baskılı): onu düz parçalarla dengele, iki farklı desenli parçayı (ör. çizgili gömlek + ekose ceket) aynı kombine koyma.
 5. Yalnızca gardıropta listelenen kıyafetlerin "id" değerlerini kullan.
 6. Beğenilen kombinlerdeki renk ve tarz eğilimlerine yakın seçim yap.
 7. Beğenilmeyen kombini aynen tekrar önerme.

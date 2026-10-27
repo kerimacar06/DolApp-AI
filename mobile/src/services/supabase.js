@@ -60,7 +60,33 @@ export const getClothesWithCache = async () => {
 
 // Kayıtlı bir kıyafetin etiketlerini günceller (kategori, renk, mevsim, tarz…).
 // Görsel alanları buradan değiştirilmez.
-const EDITABLE_CLOTH_FIELDS = ['category', 'subcategory', 'primary_color', 'color_hex', 'secondary_color', 'season', 'style'];
+const EDITABLE_CLOTH_FIELDS = [
+  'category', 'subcategory', 'primary_color', 'color_hex',
+  'secondary_color', 'secondary_color_hex', 'pattern', 'season', 'style',
+];
+
+// Migration 004 (ikincil renk kodu + desen) veritabanında çalıştırılmamışsa bu sütunlar yoktur.
+// O durumda kayıt bozulmasın diye bu iki alan olmadan bir kez daha denenir.
+const MIGRATION_004_FIELDS = ['secondary_color_hex', 'pattern'];
+
+const isMissingMigration004Column = (error) =>
+  error?.code === 'PGRST204' && MIGRATION_004_FIELDS.some((f) => (error.message || '').includes(`'${f}'`));
+
+const withoutMigration004Fields = (row) => {
+  const copy = { ...row };
+  MIGRATION_004_FIELDS.forEach((f) => delete copy[f]);
+  return copy;
+};
+
+// Satırı yazar; yeni sütunlar yoksa uyarı verip onlarsız tekrar dener.
+const writeClothRow = async (write, row) => {
+  let result = await write(row);
+  if (result.error && isMissingMigration004Column(result.error)) {
+    console.warn('Desen/ikincil renk kodu kaydedilemedi: supabase_migration_004_renk_desen.sql çalıştırılmamış.');
+    result = await write(withoutMigration004Fields(row));
+  }
+  return result;
+};
 
 export const updateCloth = async (id, patch) => {
   if (!isSupabaseConfigured()) return { id, ...patch };
@@ -70,12 +96,10 @@ export const updateCloth = async (id, patch) => {
     if (patch[key] !== undefined) clean[key] = patch[key];
   }
 
-  const { data, error } = await supabase
-    .from('clothes')
-    .update(clean)
-    .eq('id', id)
-    .select()
-    .single();
+  const { data, error } = await writeClothRow(
+    (row) => supabase.from('clothes').update(row).eq('id', id).select().single(),
+    clean
+  );
 
   if (error) {
     console.warn('Kıyafet güncellenirken hata oluştu:', error.message || error);
@@ -88,11 +112,10 @@ export const addCloth = async (clothData) => {
   if (!isSupabaseConfigured()) {
     throw new Error('Lütfen önce .env dosyasına geçerli Supabase bilgilerini giriniz.');
   }
-  const { data, error } = await supabase
-    .from('clothes')
-    .insert([clothData])
-    .select()
-    .single();
+  const { data, error } = await writeClothRow(
+    (row) => supabase.from('clothes').insert([row]).select().single(),
+    clothData
+  );
 
   if (error) {
     console.warn('Kıyafet kaydedilirken hata oluştu:', error.message || error);

@@ -29,6 +29,7 @@ import {
 
 import { getPlanForDate } from '../services/supabase';
 import PlanOutfitModal from '../components/PlanOutfitModal';
+import ColorDot from '../components/ColorDot';
 
 const { width } = Dimensions.get('window');
 
@@ -244,7 +245,12 @@ export default function OutfitScreen({
                   </TouchableOpacity>
 
                   <View style={styles.outfitItemBadge}>
-                    <View style={[styles.colorDot, { backgroundColor: item.color_hex || '#6366F1' }]} />
+                    <ColorDot
+                      primaryHex={item.color_hex || '#6366F1'}
+                      secondaryHex={item.secondary_color_hex}
+                      size={8}
+                      style={{ marginRight: 6 }}
+                    />
                     <Text style={styles.outfitItemBadgeText} numberOfLines={1}>{item.subcategory || item.category}</Text>
                   </View>
                 </View>

@@ -12,8 +12,9 @@ import {
   TextInput,
 } from 'react-native';
 import { Trash2, Shirt, WifiOff, Search, X, RotateCcw } from 'lucide-react-native';
-import { CATEGORIES } from '../theme';
+import { CATEGORIES, PATTERN_LABELS } from '../theme';
 import EditGarmentModal from '../components/EditGarmentModal';
+import ColorDot from '../components/ColorDot';
 import { SEASON_OPTIONS, STYLE_OPTIONS } from '../components/GarmentForm';
 
 const { width } = Dimensions.get('window');
@@ -65,7 +66,14 @@ export default function WardrobeScreen({
       const q = searchQuery.trim().toLocaleLowerCase('tr-TR');
       const sub = (c.subcategory || '').toLocaleLowerCase('tr-TR');
       const color = (c.primary_color || '').toLocaleLowerCase('tr-TR');
-      if (!sub.includes(q) && !color.includes(q)) {
+      const secColor = (c.secondary_color || '').toLocaleLowerCase('tr-TR');
+      const patternLabel = (PATTERN_LABELS[c.pattern] || '').toLocaleLowerCase('tr-TR');
+      if (
+        !sub.includes(q) &&
+        !color.includes(q) &&
+        !secColor.includes(q) &&
+        !patternLabel.includes(q)
+      ) {
         return false;
       }
     }
@@ -269,6 +277,13 @@ export default function WardrobeScreen({
             >
               <View style={styles.clothImageContainer}>
                 <Image source={{ uri: item.thumb_url || item.image_url }} style={styles.clothImage} resizeMode="contain" />
+                {item.pattern && item.pattern !== 'solid' && PATTERN_LABELS[item.pattern] && (
+                  <View style={styles.patternBadge}>
+                    <Text style={styles.patternBadgeText} numberOfLines={1}>
+                      {PATTERN_LABELS[item.pattern]}
+                    </Text>
+                  </View>
+                )}
                 <TouchableOpacity
                   style={styles.deleteButton}
                   onPress={() => onDeleteCloth(item)}
@@ -280,8 +295,17 @@ export default function WardrobeScreen({
               <View style={styles.clothDetails}>
                 <Text style={styles.clothSubcategory} numberOfLines={1}>{item.subcategory || item.category}</Text>
                 <View style={styles.colorRow}>
-                  <View style={[styles.colorCircle, { backgroundColor: item.color_hex || '#94A3B8' }]} />
-                  <Text style={styles.colorName}>{item.primary_color || 'Renk'}</Text>
+                  <ColorDot
+                    primaryHex={item.color_hex}
+                    secondaryHex={item.secondary_color_hex}
+                    size={10}
+                    style={{ marginRight: 6 }}
+                  />
+                  <Text style={styles.colorName} numberOfLines={1}>
+                    {item.secondary_color
+                      ? `${item.primary_color || 'Renk'} / ${item.secondary_color}`
+                      : (item.primary_color || 'Renk')}
+                  </Text>
                 </View>
               </View>
             </TouchableOpacity>
@@ -479,6 +503,23 @@ const styles = StyleSheet.create({
     padding: 4,
     elevation: 2,
     zIndex: 5,
+  },
+  patternBadge: {
+    position: 'absolute',
+    top: 6,
+    left: 6,
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    zIndex: 4,
+  },
+  patternBadgeText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#475569',
   },
   clothDetails: {
     marginTop: 8,
