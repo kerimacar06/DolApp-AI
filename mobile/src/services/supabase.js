@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import * as FileSystem from 'expo-file-system/legacy';
 import { decode } from 'base64-arraybuffer';
 import { createThumbnail } from './imageUtils';
+import { saveWardrobeCache, loadWardrobeCache } from './cache';
 
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
 const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
@@ -34,10 +35,53 @@ export const getClothes = async () => {
     .order('created_at', { ascending: false });
 
   if (error) {
-    console.error('Kıyafetler çekilirken hata oluştu:', error);
+    console.warn('Kıyafetler çekilirken hata oluştu:', error.message || error);
     throw error;
   }
-  return data || [];
+  const clothes = data || [];
+  saveWardrobeCache(clothes);
+  return clothes;
+};
+
+// İnternet yokken son bilinen gardırobu döndürür.
+// Dönen değer: { clothes, fromCache, savedAt } — fromCache true ise liste güncel olmayabilir.
+export const getClothesWithCache = async () => {
+  try {
+    const clothes = await getClothes();
+    return { clothes, fromCache: false, savedAt: null };
+  } catch (err) {
+    const cached = await loadWardrobeCache();
+    if (cached) {
+      return { clothes: cached.clothes, fromCache: true, savedAt: cached.savedAt };
+    }
+    throw err;
+  }
+};
+
+// Kayıtlı bir kıyafetin etiketlerini günceller (kategori, renk, mevsim, tarz…).
+// Görsel alanları buradan değiştirilmez.
+const EDITABLE_CLOTH_FIELDS = ['category', 'subcategory', 'primary_color', 'color_hex', 'secondary_color', 'season', 'style'];
+
+export const updateCloth = async (id, patch) => {
+  if (!isSupabaseConfigured()) return { id, ...patch };
+
+  const clean = {};
+  for (const key of EDITABLE_CLOTH_FIELDS) {
+    if (patch[key] !== undefined) clean[key] = patch[key];
+  }
+
+  const { data, error } = await supabase
+    .from('clothes')
+    .update(clean)
+    .eq('id', id)
+    .select()
+    .single();
+
+  if (error) {
+    console.warn('Kıyafet güncellenirken hata oluştu:', error.message || error);
+    throw error;
+  }
+  return data;
 };
 
 export const addCloth = async (clothData) => {
@@ -51,7 +95,7 @@ export const addCloth = async (clothData) => {
     .single();
 
   if (error) {
-    console.error('Kıyafet kaydedilirken hata oluştu:', error);
+    console.warn('Kıyafet kaydedilirken hata oluştu:', error.message || error);
     throw error;
   }
   return data;
@@ -510,3 +554,93 @@ export const getOutfitState = async (outfitId) => {
   }
 };
 
+
+// --- İleri tarihli kombin planı (migration 003: outfit_plans) ---
+
+// Bir güne en fazla bir plan: o güne ait eski plan varsa yerini yenisi alır.
+// dateStr: 'YYYY-MM-DD' (yerel tarih). Dönen değer: plan satırı.
+export const planOutfit = async (outfitId, dateStr) => {
+  if (!isSupabaseConfigured()) return null;
+  if (!outfitId || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr || '')) {
+    throw new Error('Geçersiz kombin ya da tarih');
+  }
+  if (dateStr < todayLocal()) {
+    throw new Error('Geçmiş bir tarihe plan yapılamaz');
+  }
+
+  // Not: upsert kullanılamıyor; outfit_plans'ta UPDATE politikası yok (markOutfitWorn'daki RLS dersi).
+  // Bu yüzden sil → ekle yapılıyor; ekleme başarısız olursa silinen eski plan geri yüklenir,
+  // böylece arada bağlantı koparsa kullanıcının o günkü planı kaybolmaz.
+  let previous = null;
+  try {
+    const { data: old, error: oldErr } = await supabase
+      .from('outfit_plans')
+      .select('outfit_id, planned_on')
+      .eq('planned_on', dateStr)
+      .maybeSingle();
+    if (oldErr) throw oldErr;
+    previous = old;
+
+    if (previous) {
+      const { error: delErr } = await supabase.from('outfit_plans').delete().eq('planned_on', dateStr);
+      if (delErr) throw delErr;
+    }
+
+    const { data, error } = await supabase
+      .from('outfit_plans')
+      .insert([{ outfit_id: outfitId, planned_on: dateStr }])
+      .select('id, planned_on, outfit_id, outfits(*)')
+      .single();
+    if (error) {
+      if (previous) {
+        const { error: restoreErr } = await supabase.from('outfit_plans').insert([previous]);
+        if (restoreErr) console.warn('Eski plan geri yüklenemedi:', restoreErr.message || restoreErr);
+      }
+      throw error;
+    }
+    return data;
+  } catch (err) {
+    console.warn('Kombin planlanırken hata:', err.message || err);
+    throw err;
+  }
+};
+
+export const unplanOutfit = async (planId) => {
+  if (!isSupabaseConfigured()) return true;
+  const { error } = await supabase.from('outfit_plans').delete().eq('id', planId);
+  if (error) {
+    console.warn('Plan silinirken hata:', error.message || error);
+    throw error;
+  }
+  return true;
+};
+
+// Bugün ve sonrası için planlar, tarihe göre artan.
+export const getUpcomingPlans = async () => {
+  if (!isSupabaseConfigured()) return [];
+  const { data, error } = await supabase
+    .from('outfit_plans')
+    .select('id, planned_on, outfit_id, outfits(*)')
+    .gte('planned_on', todayLocal())
+    .order('planned_on', { ascending: true });
+  if (error) {
+    console.warn('Planlar alınırken hata:', error.message || error);
+    throw error;
+  }
+  return data || [];
+};
+
+// Belirli bir günün planı (yoksa null). Günün kombini ekranı "bugün için planın var" demek için kullanabilir.
+export const getPlanForDate = async (dateStr) => {
+  if (!isSupabaseConfigured()) return null;
+  const { data, error } = await supabase
+    .from('outfit_plans')
+    .select('id, planned_on, outfit_id, outfits(*)')
+    .eq('planned_on', dateStr)
+    .maybeSingle();
+  if (error) {
+    console.warn('Günün planı alınırken hata:', error.message || error);
+    throw error;
+  }
+  return data;
+};

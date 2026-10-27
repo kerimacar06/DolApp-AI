@@ -143,6 +143,15 @@ Yalnızca ve yalnızca aşağıdaki JSON formatında saf bir JSON çıktısı ve
 
 // --- 2. İklim & Renk Duyarlı Kombin Motoru ---
 
+// Günün geri kalanındaki değişim (weather.js → summarizeRestOfDay) istem satırına çevrilir
+const laterTodayLine = (weatherData) => {
+  const lt = weatherData?.laterToday;
+  if (!lt || !lt.summary) return '';
+  const label = lt.crossesMidnight ? 'ÖNÜMÜZDEKİ SAATLER' : 'GÜNÜN GERİ KALANI';
+  return `
+- ${label} (${lt.fromTime}–${lt.toTime}): ${lt.summary}`;
+};
+
 export const recommendOutfitWithGemini = async (wardrobeItems, weatherData, preferences = null) => {
   if (!wardrobeItems || wardrobeItems.length === 0) {
     return null;
@@ -218,7 +227,7 @@ export const recommendOutfitWithGemini = async (wardrobeItems, weatherData, pref
       ? `HAVA DURUMU:
 - Sıcaklık: ${weatherData.temperature}°C (Hissedilen: ${weatherData.apparentTemperature}°C)
 - Durum: ${weatherData.label} (${weatherData.condition})
-- Yağış: ${weatherData.precipitation} mm, Rüzgar: ${weatherData.windSpeed} km/s`
+- Yağış: ${weatherData.precipitation} mm, Rüzgar: ${weatherData.windSpeed} km/s${laterTodayLine(weatherData)}`
       : `HAVA DURUMU:
 - Hava durumu bilinmiyor; mevsime uygun, katmanlı bir kombin seç.`;
 
@@ -232,7 +241,7 @@ ${JSON.stringify(itemsSummary, null, 2)}
 
 KURALLAR:
 1. Kombinde mutlaka 1 'top' (üst giyim) ve 1 'bottom' (alt giyim) seç.
-2. Sıcaklık 18°C'den düşükse veya hava yağmurluysa gardıropta varsa 1 'outerwear' (dış giyim/mont/ceket) ekle.
+2. Sıcaklık şu an ya da GÜNÜN GERİ KALANINDA 18°C'den düşükse veya yağış varsa/bekleniyorsa gardıropta varsa 1 'outerwear' (dış giyim/mont/ceket/hırka) ekle. Kullanıcı gün boyu dışarıda kalabilir: şu an hava güzel olsa bile akşam yağmur ya da belirgin soğuma bekleniyorsa bunu dikkate al, weather_reasoning'de saatini belirterek açıkla; yağış bekleniyorsa styling_tips'te şemsiye almayı hatırlat.
 3. Varsa 1 'shoes' (ayakkabı) ekle.
 4. RENK UYUMU: Parçaların renkleri birbiriyle estetik olarak uyumlu olmalı (Örn: Nötr + Vurgu renk, monokromatik kontrast veya tamamlayıcı renkler).
 5. Yalnızca gardıropta listelenen kıyafetlerin "id" değerlerini kullan.
@@ -309,7 +318,8 @@ const generateRuleBasedOutfit = (items, weather) => {
   if (bottoms.length > 0) selected.push(bottoms[0]);
 
   if (weather) {
-    const isCold = weather.temperature < 18 || weather.precipitation > 0;
+    // Şu anki hava ya da günün geri kalanı (akşam yağmur/soğuma) dış giyim gerektiriyorsa
+    const isCold = weather.temperature < 18 || weather.precipitation > 0 || Boolean(weather.laterToday?.needsLayer);
     if (isCold && outers.length > 0) {
       selected.push(outers[0]);
     }
@@ -334,8 +344,12 @@ const generateRuleBasedOutfit = (items, weather) => {
   const title = weather
     ? `${weather.label} İçin Günün Kombini`
     : 'Günün Kombini';
+  const later = weather?.laterToday?.summary;
   const weatherReasoning = weather
-    ? `Hava ${weather.temperature}°C olduğu için günün sıcaklığına uygun parçalar eşleştirildi.`
+    ? `Hava ${weather.temperature}°C olduğu için günün sıcaklığına uygun parçalar eşleştirildi.` +
+      (later
+        ? ` ${weather.laterToday.crossesMidnight ? 'Önümüzdeki saatlerde' : 'Günün geri kalanında'} ${later}; bu yüzden katman eklendi.`
+        : '')
     : 'Hava bilgisi alınamadığı için gardırobunuzdan dengeli ve katmanlı parçalar seçildi.';
 
   return {
@@ -343,7 +357,9 @@ const generateRuleBasedOutfit = (items, weather) => {
     title,
     weather_reasoning: weatherReasoning,
     color_reasoning: 'Gardırobunuzdaki parçalar dengeli renk tonlarıyla eşleştirildi.',
-    styling_tips: weather
+    styling_tips: weather?.laterToday?.rain
+      ? `${weather.laterToday.rain.start}'dan sonra yağış bekleniyor; yanına şemsiye almayı unutma.`
+      : weather
       ? 'Rahat sneakerlar veya hafif aksesuarlarla görünümünüzü tamamlayabilirsiniz.'
       : 'Hava şartlarına göre yanınıza uygun bir ceket veya şemsiye alabilirsiniz.',
     selectedItems: finalItems,

@@ -69,6 +69,16 @@ CREATE TABLE IF NOT EXISTS public.outfit_wears (
     UNIQUE (outfit_id, worn_on)
 );
 
+-- (migration 003) İleri tarihli kombin planı: bir güne en fazla bir plan
+CREATE TABLE IF NOT EXISTS public.outfit_plans (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
+    outfit_id UUID NOT NULL REFERENCES public.outfits(id) ON DELETE CASCADE,
+    planned_on DATE NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS outfit_plans_planned_on_key ON public.outfit_plans (planned_on);
+
 -- 2. updated_at tetikleyicileri -------------------------------
 CREATE OR REPLACE FUNCTION update_modified_column()
 RETURNS TRIGGER AS $$
@@ -119,6 +129,14 @@ DROP POLICY IF EXISTS "Public Delete Outfit Wears" ON public.outfit_wears;
 CREATE POLICY "Public Read Outfit Wears" ON public.outfit_wears FOR SELECT USING (true);
 CREATE POLICY "Public Insert Outfit Wears" ON public.outfit_wears FOR INSERT WITH CHECK (true);
 CREATE POLICY "Public Delete Outfit Wears" ON public.outfit_wears FOR DELETE USING (true);
+
+ALTER TABLE public.outfit_plans ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Public Read Outfit Plans" ON public.outfit_plans;
+DROP POLICY IF EXISTS "Public Insert Outfit Plans" ON public.outfit_plans;
+DROP POLICY IF EXISTS "Public Delete Outfit Plans" ON public.outfit_plans;
+CREATE POLICY "Public Read Outfit Plans" ON public.outfit_plans FOR SELECT USING (true);
+CREATE POLICY "Public Insert Outfit Plans" ON public.outfit_plans FOR INSERT WITH CHECK (true);
+CREATE POLICY "Public Delete Outfit Plans" ON public.outfit_plans FOR DELETE USING (true);
 
 -- 4. Depolama (Storage): 'wardrobe' kovası ---------------------
 INSERT INTO storage.buckets (id, name, public)

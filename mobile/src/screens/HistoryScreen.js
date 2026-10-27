@@ -8,15 +8,27 @@ import {
   Image,
   ActivityIndicator,
   Alert,
+  RefreshControl,
 } from 'react-native';
-import { CalendarCheck, Star, Sparkles, Shirt, Trash2 } from 'lucide-react-native';
-import { getWearHistory, getFavoriteOutfits, updateOutfit, unmarkOutfitWorn } from '../services/supabase';
+import { CalendarCheck, Star, Trash2, BarChart3, CalendarPlus } from 'lucide-react-native';
+import {
+  getWearHistory,
+  getFavoriteOutfits,
+  getUpcomingPlans,
+  unplanOutfit,
+  updateOutfit,
+  unmarkOutfitWorn,
+  todayLocal,
+} from '../services/supabase';
+import StatsScreen from './StatsScreen';
 
 export default function HistoryScreen({ clothes = [], onOutfitChanged }) {
-  const [subTab, setSubTab] = useState('wears'); // 'wears' | 'favorites'
+  const [subTab, setSubTab] = useState('wears'); // 'wears' | 'favorites' | 'plans' | 'stats'
   const [wearList, setWearList] = useState([]);
   const [favoriteList, setFavoriteList] = useState([]);
+  const [planList, setPlanList] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
 
   const toggleExpand = (id) => {
@@ -27,20 +39,52 @@ export default function HistoryScreen({ clothes = [], onOutfitChanged }) {
     loadHistoryData();
   }, []);
 
-  const loadHistoryData = async () => {
-    setLoading(true);
+  const loadHistoryData = async (isPullToRefresh = false) => {
+    if (isPullToRefresh) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     try {
-      const [wears, favorites] = await Promise.all([
+      const [wears, favorites, plans] = await Promise.all([
         getWearHistory(),
         getFavoriteOutfits(),
+        getUpcomingPlans(),
       ]);
       setWearList(wears);
       setFavoriteList(favorites);
+      setPlanList(plans);
     } catch (err) {
       console.warn('Geçmiş verileri yüklenirken hata:', err.message || err);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
+  };
+
+  const handleDeletePlan = (plan) => {
+    Alert.alert(
+      'Planı Kaldır',
+      `${formatTurkishDate(plan.planned_on)} tarihli kombin planı silinsin mi? Kombin gardırobunda ve kayıtlarında kalır.`,
+      [
+        { text: 'İptal', style: 'cancel' },
+        {
+          text: 'Kaldır',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await unplanOutfit(plan.id);
+              setPlanList((prev) => prev.filter((p) => p.id !== plan.id));
+              if (typeof onOutfitChanged === 'function') {
+                onOutfitChanged(plan.outfit_id);
+              }
+            } catch (err) {
+              Alert.alert('Hata', 'Plan silinirken sorun oluştu: ' + err.message);
+            }
+          },
+        },
+      ]
+    );
   };
 
   const handleRemoveFavorite = async (outfitId) => {
@@ -128,7 +172,10 @@ export default function HistoryScreen({ clothes = [], onOutfitChanged }) {
           }}
         >
           <CalendarCheck size={18} color={subTab === 'wears' ? '#4F46E5' : '#64748B'} />
-          <Text style={[styles.tabButtonText, subTab === 'wears' && styles.tabButtonTextActive]}>
+          <Text
+            style={[styles.tabButtonText, subTab === 'wears' && styles.tabButtonTextActive]}
+            numberOfLines={1}
+          >
             Giydiklerim
           </Text>
         </TouchableOpacity>
@@ -141,19 +188,66 @@ export default function HistoryScreen({ clothes = [], onOutfitChanged }) {
           }}
         >
           <Star size={18} color={subTab === 'favorites' ? '#EAB308' : '#64748B'} />
-          <Text style={[styles.tabButtonText, subTab === 'favorites' && styles.tabButtonTextActive]}>
+          <Text
+            style={[styles.tabButtonText, subTab === 'favorites' && styles.tabButtonTextActive]}
+            numberOfLines={1}
+          >
             Favoriler
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.tabButton, subTab === 'plans' && styles.tabButtonActive]}
+          onPress={() => {
+            setSubTab('plans');
+            setExpandedId(null);
+          }}
+        >
+          <CalendarPlus size={18} color={subTab === 'plans' ? '#4F46E5' : '#64748B'} />
+          <Text
+            style={[styles.tabButtonText, subTab === 'plans' && styles.tabButtonTextActive]}
+            numberOfLines={1}
+          >
+            Planlarım
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.tabButton, subTab === 'stats' && styles.tabButtonActive]}
+          onPress={() => {
+            setSubTab('stats');
+            setExpandedId(null);
+          }}
+        >
+          <BarChart3 size={18} color={subTab === 'stats' ? '#4F46E5' : '#64748B'} />
+          <Text
+            style={[styles.tabButtonText, subTab === 'stats' && styles.tabButtonTextActive]}
+            numberOfLines={1}
+          >
+            İstatistik
           </Text>
         </TouchableOpacity>
       </View>
 
-      {loading ? (
+      {subTab === 'stats' ? (
+        <StatsScreen clothes={clothes} />
+      ) : loading ? (
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color="#4F46E5" />
           <Text style={styles.loadingText}>Geçmiş yükleniyor...</Text>
         </View>
       ) : (
-        <ScrollView contentContainerStyle={styles.scrollContent}>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => loadHistoryData(true)}
+              colors={['#4F46E5']}
+              tintColor="#4F46E5"
+            />
+          }
+        >
           {subTab === 'wears' ? (
             wearList.length === 0 ? (
               <View style={styles.emptyContainer}>
@@ -257,102 +351,214 @@ export default function HistoryScreen({ clothes = [], onOutfitChanged }) {
                 );
               })
             )
-          ) : favoriteList.length === 0 ? (
-            <View style={styles.emptyContainer}>
-              <Star size={48} color="#CBD5E1" />
-              <Text style={styles.emptyTitle}>Henüz favori kombinin yok.</Text>
-              <Text style={styles.emptySubtitle}>
-                Beğendiğin kombinleri yıldızlayarak favorilerine ekleyebilirsin.
-              </Text>
-            </View>
-          ) : (
-            favoriteList.map((fav) => {
-              const matchedClothes = getItemsForIds(fav.item_ids);
-              const isExpanded = expandedId === fav.id;
+          ) : subTab === 'favorites' ? (
+            favoriteList.length === 0 ? (
+              <View style={styles.emptyContainer}>
+                <Star size={48} color="#CBD5E1" />
+                <Text style={styles.emptyTitle}>Henüz favori kombinin yok.</Text>
+                <Text style={styles.emptySubtitle}>
+                  Beğendiğin kombinleri yıldızlayarak favorilerine ekleyebilirsin.
+                </Text>
+              </View>
+            ) : (
+              favoriteList.map((fav) => {
+                const matchedClothes = getItemsForIds(fav.item_ids);
+                const isExpanded = expandedId === fav.id;
 
-              return (
-                <View key={fav.id} style={styles.card}>
-                  <View style={styles.favHeaderRow}>
+                return (
+                  <View key={fav.id} style={styles.card}>
+                    <View style={styles.favHeaderRow}>
+                      <TouchableOpacity
+                        activeOpacity={0.8}
+                        style={{ flex: 1, marginRight: 8 }}
+                        onPress={() => toggleExpand(fav.id)}
+                      >
+                        <Text style={styles.outfitTitle}>{fav.title || 'Favori Kombin'}</Text>
+                        {fav.source === 'edited' && (
+                          <View style={styles.sourceBadge}>
+                            <Text style={styles.sourceBadgeText}>Düzenlendi</Text>
+                          </View>
+                        )}
+                        {fav.source === 'rules' && (
+                          <View style={styles.sourceBadge}>
+                            <Text style={styles.sourceBadgeText}>Basit öneri</Text>
+                          </View>
+                        )}
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => handleRemoveFavorite(fav.id)}
+                        style={styles.starActiveBtn}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <Star size={20} color="#EAB308" fill="#EAB308" />
+                      </TouchableOpacity>
+                    </View>
+
                     <TouchableOpacity
                       activeOpacity={0.8}
-                      style={{ flex: 1, marginRight: 8 }}
                       onPress={() => toggleExpand(fav.id)}
                     >
-                      <Text style={styles.outfitTitle}>{fav.title || 'Favori Kombin'}</Text>
-                      {fav.source === 'edited' && (
+                      {fav.reasoning ? (
+                        <Text
+                          style={styles.outfitReasoning}
+                          numberOfLines={isExpanded ? undefined : 2}
+                        >
+                          {fav.reasoning}
+                        </Text>
+                      ) : null}
+
+                      {isExpanded ? (
+                        <>
+                          {fav.color_reasoning ? (
+                            <View style={styles.expandedDetailSection}>
+                              <Text style={styles.expandedDetailTitle}>Renk uyumu:</Text>
+                              <Text style={styles.expandedDetailText}>{fav.color_reasoning}</Text>
+                            </View>
+                          ) : null}
+                          {fav.styling_tips ? (
+                            <View style={styles.expandedDetailSection}>
+                              <Text style={styles.expandedDetailTitle}>İpucu:</Text>
+                              <Text style={styles.expandedDetailText}>{fav.styling_tips}</Text>
+                            </View>
+                          ) : null}
+                          <Text style={styles.expandToggleText}>Daha az göster</Text>
+                        </>
+                      ) : (
+                        <Text style={styles.expandToggleText}>Devamını gör</Text>
+                      )}
+
+                      <View style={styles.itemsRow}>
+                        {matchedClothes.map((cloth, idx) => (
+                          <View key={cloth.id || idx} style={styles.thumbWrapper}>
+                            <Image
+                              source={{ uri: cloth.thumb_url || cloth.image_url }}
+                              style={styles.thumbImage}
+                              resizeMode="contain"
+                            />
+                            <View
+                              style={[
+                                styles.colorDot,
+                                { backgroundColor: cloth.color_hex || '#4F46E5' },
+                              ]}
+                            />
+                          </View>
+                        ))}
+                      </View>
+                    </TouchableOpacity>
+                  </View>
+                );
+              })
+            )
+          ) : (
+            planList.length === 0 ? (
+              <View style={styles.emptyContainer}>
+                <CalendarPlus size={48} color="#CBD5E1" />
+                <Text style={styles.emptyTitle}>Henüz planlanmış bir kombin yok.</Text>
+                <Text style={styles.emptySubtitle}>
+                  Günün Kombini ekranındaki "Planla" butonunu kullanarak önümüzdeki günlere kombin planlayabilirsin.
+                </Text>
+              </View>
+            ) : (
+              planList.map((plan) => {
+                const outfit = plan.outfits || {};
+                const matchedClothes = getItemsForIds(outfit.item_ids);
+                const isExpanded = expandedId === plan.id;
+                const isToday = plan.planned_on === (typeof todayLocal === 'function' ? todayLocal() : '');
+
+                return (
+                  <View key={plan.id} style={styles.card}>
+                    <View style={styles.wearHeaderRow}>
+                      <TouchableOpacity
+                        activeOpacity={0.8}
+                        style={{ flex: 1 }}
+                        onPress={() => toggleExpand(plan.id)}
+                      >
+                        <View style={styles.dateBadge}>
+                          <Text style={styles.dateText}>{formatTurkishDate(plan.planned_on)}</Text>
+                        </View>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => handleDeletePlan(plan)}
+                        style={styles.deleteWearBtn}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <Trash2 size={16} color="#94A3B8" />
+                      </TouchableOpacity>
+                    </View>
+
+                    {isToday && (
+                      <View style={styles.todayPlanBadge}>
+                        <CalendarPlus size={12} color="#4338CA" />
+                        <Text style={styles.todayPlanBadgeText}>Bugün için planladığın kombin</Text>
+                      </View>
+                    )}
+
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      onPress={() => toggleExpand(plan.id)}
+                    >
+                      <Text style={styles.outfitTitle}>{outfit.title || 'Planlanan Kombin'}</Text>
+                      {outfit.source === 'edited' && (
                         <View style={styles.sourceBadge}>
                           <Text style={styles.sourceBadgeText}>Düzenlendi</Text>
                         </View>
                       )}
-                      {fav.source === 'rules' && (
+                      {outfit.source === 'rules' && (
                         <View style={styles.sourceBadge}>
                           <Text style={styles.sourceBadgeText}>Basit öneri</Text>
                         </View>
                       )}
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={() => handleRemoveFavorite(fav.id)}
-                      style={styles.starActiveBtn}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    >
-                      <Star size={20} color="#EAB308" fill="#EAB308" />
+                      {outfit.reasoning ? (
+                        <Text
+                          style={styles.outfitReasoning}
+                          numberOfLines={isExpanded ? undefined : 2}
+                        >
+                          {outfit.reasoning}
+                        </Text>
+                      ) : null}
+
+                      {isExpanded ? (
+                        <>
+                          {outfit.color_reasoning ? (
+                            <View style={styles.expandedDetailSection}>
+                              <Text style={styles.expandedDetailTitle}>Renk uyumu:</Text>
+                              <Text style={styles.expandedDetailText}>{outfit.color_reasoning}</Text>
+                            </View>
+                          ) : null}
+                          {outfit.styling_tips ? (
+                            <View style={styles.expandedDetailSection}>
+                              <Text style={styles.expandedDetailTitle}>İpucu:</Text>
+                              <Text style={styles.expandedDetailText}>{outfit.styling_tips}</Text>
+                            </View>
+                          ) : null}
+                          <Text style={styles.expandToggleText}>Daha az göster</Text>
+                        </>
+                      ) : (
+                        <Text style={styles.expandToggleText}>Devamını gör</Text>
+                      )}
+
+                      <View style={styles.itemsRow}>
+                        {matchedClothes.map((cloth, idx) => (
+                          <View key={cloth.id || idx} style={styles.thumbWrapper}>
+                            <Image
+                              source={{ uri: cloth.thumb_url || cloth.image_url }}
+                              style={styles.thumbImage}
+                              resizeMode="contain"
+                            />
+                            <View
+                              style={[
+                                styles.colorDot,
+                                { backgroundColor: cloth.color_hex || '#4F46E5' },
+                              ]}
+                            />
+                          </View>
+                        ))}
+                      </View>
                     </TouchableOpacity>
                   </View>
-
-                  <TouchableOpacity
-                    activeOpacity={0.8}
-                    onPress={() => toggleExpand(fav.id)}
-                  >
-                    {fav.reasoning ? (
-                      <Text
-                        style={styles.outfitReasoning}
-                        numberOfLines={isExpanded ? undefined : 2}
-                      >
-                        {fav.reasoning}
-                      </Text>
-                    ) : null}
-
-                    {isExpanded ? (
-                      <>
-                        {fav.color_reasoning ? (
-                          <View style={styles.expandedDetailSection}>
-                            <Text style={styles.expandedDetailTitle}>Renk uyumu:</Text>
-                            <Text style={styles.expandedDetailText}>{fav.color_reasoning}</Text>
-                          </View>
-                        ) : null}
-                        {fav.styling_tips ? (
-                          <View style={styles.expandedDetailSection}>
-                            <Text style={styles.expandedDetailTitle}>İpucu:</Text>
-                            <Text style={styles.expandedDetailText}>{fav.styling_tips}</Text>
-                          </View>
-                        ) : null}
-                        <Text style={styles.expandToggleText}>Daha az göster</Text>
-                      </>
-                    ) : (
-                      <Text style={styles.expandToggleText}>Devamını gör</Text>
-                    )}
-
-                    <View style={styles.itemsRow}>
-                      {matchedClothes.map((cloth, idx) => (
-                        <View key={cloth.id || idx} style={styles.thumbWrapper}>
-                          <Image
-                            source={{ uri: cloth.thumb_url || cloth.image_url }}
-                            style={styles.thumbImage}
-                            resizeMode="contain"
-                          />
-                          <View
-                            style={[
-                              styles.colorDot,
-                              { backgroundColor: cloth.color_hex || '#4F46E5' },
-                            ]}
-                          />
-                        </View>
-                      ))}
-                    </View>
-                  </TouchableOpacity>
-                </View>
-              );
-            })
+                );
+              })
+            )
           )}
         </ScrollView>
       )}
@@ -370,17 +576,17 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 8,
   },
   tabButton: {
     flex: 1,
-    flexDirection: 'row',
+    flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 10,
+    gap: 2,
+    paddingVertical: 8,
     borderRadius: 10,
     backgroundColor: '#F1F5F9',
   },
@@ -390,7 +596,7 @@ const styles = StyleSheet.create({
     borderColor: '#C7D2FE',
   },
   tabButtonText: {
-    fontSize: 14,
+    fontSize: 12,
     fontWeight: '600',
     color: '#64748B',
   },
@@ -552,5 +758,23 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '600',
     color: '#64748B',
+  },
+  todayPlanBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+    backgroundColor: '#EEF2FF',
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    marginBottom: 8,
+  },
+  todayPlanBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#4338CA',
   },
 });
