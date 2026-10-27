@@ -17,6 +17,8 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
+import * as Location from 'expo-location';
+import * as FileSystem from 'expo-file-system/legacy';
 import {
   Sparkles,
   Shirt,
@@ -119,6 +121,7 @@ export default function App() {
   // Kıyafet ekleme formu
   const [pickedImage, setPickedImage] = useState(null);
   const [processedImage, setProcessedImage] = useState(null);
+  const [isBgRemoved, setIsBgRemoved] = useState(true);
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingStatus, setProcessingStatus] = useState('');
   const [garmentForm, setGarmentForm] = useState(INITIAL_GARMENT_FORM);
@@ -139,6 +142,7 @@ export default function App() {
     try {
       let lat = 41.0082;
       let lon = 28.9784;
+      let cityName = 'İstanbul (varsayılan)';
 
       // Konum alınamazsa (kapalı, izin yok, zaman aşımı) varsayılan konumla devam et
       try {
@@ -158,6 +162,18 @@ export default function App() {
             if (loc) {
               lat = loc.coords.latitude;
               lon = loc.coords.longitude;
+              // Gerçek konum alındı; şehir adı çözülemezse "İstanbul" yazmak yanlış olur
+              cityName = 'Konumun';
+              try {
+                const geoRes = await Location.reverseGeocodeAsync({ latitude: lat, longitude: lon });
+                if (Array.isArray(geoRes) && geoRes.length > 0) {
+                  const geo = geoRes[0];
+                  const name = geo.city || geo.subregion || geo.region;
+                  if (name) cityName = name;
+                }
+              } catch (geoErr) {
+                // Ters coğrafi kodlama hata verirse sessizce atla
+              }
             }
           } finally {
             if (timer) clearTimeout(timer);
@@ -167,9 +183,14 @@ export default function App() {
         console.warn('Konum alınamadı, varsayılan konum kullanılıyor:', locErr.message || locErr);
       }
       const data = await fetchWeatherData(lat, lon);
-      setWeather(data);
+      if (data) {
+        setWeather({ ...data, city: cityName });
+      } else {
+        setWeather(null);
+      }
     } catch (err) {
       console.warn('Konum veya hava durumu hatası:', err);
+      setWeather(null);
     } finally {
       setLoadingWeather(false);
     }
@@ -209,7 +230,7 @@ export default function App() {
         console.warn('Tercih sinyalleri alınamadı:', e);
       }
 
-      const currentWeather = weather || (await fetchWeatherData());
+      const currentWeather = weather;
       const outfit = await recommendOutfitWithGemini(listToUse, currentWeather, preferences);
       setRecommendedOutfit(outfit);
     } catch (err) {
@@ -436,11 +457,12 @@ export default function App() {
   };
 
   // Otomatik kombin ilk yüklendiğinde tetiklensin
+  // Hava yüklemesi bitince (hava alınamasa da) bir kez öner; hava yoksa AI mevsime göre seçer
   useEffect(() => {
-    if (clothes.length > 0 && weather && !recommendedOutfit) {
+    if (clothes.length > 0 && !loadingWeather && !recommendedOutfit) {
       handleGenerateOutfit();
     }
-  }, [clothes.length, weather]);
+  }, [clothes.length, loadingWeather]);
 
   // Fotoğraf Seçme (Kamera veya Galeri)
   const pickImage = async (fromCamera = false) => {
@@ -476,9 +498,12 @@ export default function App() {
     setIsProcessing(true);
     try {
       // 1. Adım: Arka planı temizle
-      setProcessingStatus('1/2: Arka plan temizleniyor (remove.bg / AI)...');
-      const cleanUri = await removeBackground(uri);
+      setProcessingStatus('1/2: Arka plan temizleniyor...');
+      const bgRes = await removeBackground(uri);
+      const cleanUri = bgRes?.uri || bgRes;
+      const removed = bgRes && typeof bgRes === 'object' ? Boolean(bgRes.removed) : true;
       setProcessedImage(cleanUri);
+      setIsBgRemoved(removed);
 
       // 2. Adım: Gemini ile kıyafeti tanı
       setProcessingStatus('2/2: Gemini AI kıyafeti ve renkleri inceliyor...');
@@ -556,9 +581,20 @@ export default function App() {
       }
 
       Alert.alert('Başarılı', 'Kıyafet gardırobunuza başarıyla eklendi! 🎉');
+
+      // Önbellekteki nobg_*.png dosyasını sil
+      if (processedImage && processedImage.startsWith(FileSystem.cacheDirectory)) {
+        try {
+          await FileSystem.deleteAsync(processedImage, { idempotent: true });
+        } catch (delErr) {
+          // Sessizce atla
+        }
+      }
+
       // Formu sıfırla ve gardırop sekmesine geç
       setPickedImage(null);
       setProcessedImage(null);
+      setIsBgRemoved(true);
       setGarmentForm(INITIAL_GARMENT_FORM);
       setActiveTab('wardrobe');
     } catch (err) {
@@ -573,7 +609,7 @@ export default function App() {
   const handleDeleteCloth = (item) => {
     Alert.alert(
       'Kıyafeti Sil',
-      `"${item.subcategory || item.category}" gardırobunuzdan silinsin mi?`,
+      `"${item.subcategory || item.category}" gardırobunuzdan silinsin mi? Bu parçayı içeren kayıtlı kombinlerden de çıkarılacak.`,
       [
         { text: 'İptal', style: 'cancel' },
         {
@@ -581,8 +617,15 @@ export default function App() {
           style: 'destructive',
           onPress: async () => {
             try {
-              await deleteCloth(item.id);
+              await deleteCloth(item);
               setClothes((prev) => prev.filter((c) => c.id !== item.id));
+              // Silinen parça o an Günün Kombini'ndeyse selectedItems'tan da çıkar
+              if (recommendedOutfit?.selectedItems?.some((i) => i.id === item.id)) {
+                setRecommendedOutfit((prev) => ({
+                  ...prev,
+                  selectedItems: (prev.selectedItems || []).filter((i) => i.id !== item.id),
+                }));
+              }
             } catch (err) {
               Alert.alert('Hata', 'Silinemedi: ' + err.message);
             }
@@ -665,6 +708,9 @@ export default function App() {
                       <View>
                         <Text style={styles.weatherTemp}>{weather.temperature}°C</Text>
                         <Text style={styles.weatherLabel}>{weather.label}</Text>
+                        {weather.city ? (
+                          <Text style={styles.weatherCityText}>📍 {weather.city}</Text>
+                        ) : null}
                       </View>
                     </View>
                     <View style={styles.weatherDetails}>
@@ -681,7 +727,17 @@ export default function App() {
                   <Text style={styles.weatherAdvice}>💡 {weather.recommendation}</Text>
                 </>
               ) : (
-                <Text>Hava durumu alınamadı.</Text>
+                <View style={styles.weatherErrorRow}>
+                  <Text style={styles.weatherErrorText}>Hava durumu alınamadı.</Text>
+                  <TouchableOpacity
+                    style={styles.weatherRetryBtn}
+                    onPress={loadWeather}
+                    disabled={loadingWeather}
+                  >
+                    <RefreshCw size={13} color="#2563EB" />
+                    <Text style={styles.weatherRetryText}>Tekrar dene</Text>
+                  </TouchableOpacity>
+                </View>
               )}
             </View>
 
@@ -976,7 +1032,7 @@ export default function App() {
         {activeTab === 'add' && (
           <ScrollView contentContainerStyle={styles.addScrollContent}>
             <Text style={styles.formTitle}>Yeni Kıyafet Yükle</Text>
-            <Text style={styles.formSubtitle}>Fotoğrafı çekin; remove.bg arka planı silsin, Gemini AI otomatik etiketlesin.</Text>
+            <Text style={styles.formSubtitle}>Fotoğrafı çekin; yapay zeka arka planı silsin, Gemini AI otomatik etiketlesin.</Text>
 
             {/* Fotoğraf Butonları */}
             <View style={styles.imagePickerRow}>
@@ -999,7 +1055,11 @@ export default function App() {
             {/* Önizleme Alanı */}
             {(processedImage || pickedImage) && (
               <View style={styles.previewContainer}>
-                <Text style={styles.previewLabel}>Temizlenmiş Önizleme (PNG):</Text>
+                {isBgRemoved ? (
+                  <Text style={styles.previewLabel}>Temizlenmiş Önizleme (PNG):</Text>
+                ) : (
+                  <Text style={styles.previewWarningLabel}>Arka plan silinemedi — orijinal fotoğraf kullanılacak</Text>
+                )}
                 <View style={styles.previewImageWrapper}>
                   <Image source={{ uri: processedImage || pickedImage }} style={styles.previewImage} resizeMode="contain" />
                 </View>
@@ -1354,6 +1414,39 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     padding: 10,
     borderRadius: 10,
+  },
+  weatherCityText: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 2,
+    fontWeight: '500',
+  },
+  weatherErrorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+  },
+  weatherErrorText: {
+    fontSize: 13,
+    color: '#64748B',
+    fontWeight: '500',
+  },
+  weatherRetryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  weatherRetryText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#2563EB',
   },
 
   // Bölüm Başlığı
@@ -1779,6 +1872,13 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     color: '#64748B',
+    marginBottom: 10,
+    alignSelf: 'flex-start',
+  },
+  previewWarningLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#D97706',
     marginBottom: 10,
     alignSelf: 'flex-start',
   },

@@ -50,5 +50,13 @@ export const createThumbnail = async (uri) => {
   } catch (err) {
     console.warn('createThumbnail işlemi başarısız:', err.message || err);
     return null;
+  } finally {
+    if (tempCreated && targetUri) {
+      try {
+        await FileSystem.deleteAsync(targetUri, { idempotent: true });
+      } catch (delErr) {
+        // Sessizce atla
+      }
+    }
   }
 };

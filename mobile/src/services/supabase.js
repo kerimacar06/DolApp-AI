@@ -57,17 +57,76 @@ export const addCloth = async (clothData) => {
   return data;
 };
 
-export const deleteCloth = async (id) => {
+export const deleteCloth = async (clothOrId) => {
   if (!isSupabaseConfigured()) return true;
+
+  const cloth = typeof clothOrId === 'object' && clothOrId !== null ? clothOrId : { id: clothOrId };
+  const clothId = cloth.id;
+  if (!clothId) return true;
+
+  // 1. Bu kıyafeti içeren kombinlerden id'yi çıkar (Geçmiş / Favoriler'de ölü referans kalmasın)
+  try {
+    const { data: affectedOutfits, error: outErr } = await supabase
+      .from('outfits')
+      .select('id, item_ids')
+      .contains('item_ids', [clothId]);
+
+    if (!outErr && affectedOutfits && affectedOutfits.length > 0) {
+      for (const outfit of affectedOutfits) {
+        const newItemIds = (outfit.item_ids || []).filter((id) => id !== clothId);
+        await supabase
+          .from('outfits')
+          .update({ item_ids: newItemIds })
+          .eq('id', outfit.id);
+      }
+    }
+  } catch (outErr) {
+    console.warn('Kombinlerden silinen parça çıkarılırken hata:', outErr.message || outErr);
+  }
+
+  // 2. clothes tablosundan satırı sil
   const { error } = await supabase
     .from('clothes')
     .delete()
-    .eq('id', id);
+    .eq('id', clothId);
 
   if (error) {
-    console.error('Kıyafet silinirken hata oluştu:', error);
+    console.warn('Kıyafet silinirken hata oluştu:', error.message || error);
     throw error;
   }
+  // 3. Depodaki dosyaları en son temizle: kayıt silinmeden görseller giderse kırık kart kalırdı.
+  //    Bu adım başarısız olursa sadece sahipsiz dosya kalır, kullanıcı bir şey görmez.
+  try {
+    const filePaths = [];
+    const extractStoragePath = (url) => {
+      if (!url || typeof url !== 'string') return null;
+      const marker = '/wardrobe/';
+      const idx = url.indexOf(marker);
+      if (idx === -1) return null;
+      const pathWithQuery = url.substring(idx + marker.length);
+      const rawPath = pathWithQuery.split('?')[0];
+      return decodeURIComponent(rawPath);
+    };
+
+    [cloth.image_url, cloth.thumb_url, cloth.original_url].forEach((u) => {
+      const p = extractStoragePath(u);
+      if (p && !filePaths.includes(p)) {
+        filePaths.push(p);
+      }
+    });
+
+    if (filePaths.length > 0) {
+      const { error: storageErr } = await supabase.storage
+        .from('wardrobe')
+        .remove(filePaths);
+      if (storageErr) {
+        console.warn('Storage dosyaları silinirken uyarı:', storageErr.message);
+      }
+    }
+  } catch (storageErr) {
+    console.warn('Storage temizliği sırasında hata:', storageErr.message || storageErr);
+  }
+
   return true;
 };
 
@@ -151,14 +210,24 @@ export const uploadClothAssets = async ({ cleanUri, originalUri }) => {
 
   // 2. Thumbnail görseli (512px WEBP/PNG) - opsiyonel/fail-safe
   let thumbUrl = null;
+  let localThumb = null;
   try {
-    const localThumb = await createThumbnail(cleanUri);
+    localThumb = await createThumbnail(cleanUri);
     if (localThumb) {
       thumbUrl = await uploadImageToStorage(localThumb, 'thumb');
     }
   } catch (err) {
     console.warn('Thumbnail yüklenemedi, ana görsel yedek olarak kullanılacak:', err.message || err);
     thumbUrl = null;
+  } finally {
+    // createThumbnail'ın ürettiği geçici yerel dosyayı sil
+    if (localThumb && localThumb.startsWith(FileSystem.cacheDirectory)) {
+      try {
+        await FileSystem.deleteAsync(localThumb, { idempotent: true });
+      } catch (delErr) {
+        // Sessizce atla
+      }
+    }
   }
 
   // 3. Orijinal fotoğraf - opsiyonel/fail-safe

@@ -26,7 +26,10 @@ const generateWithFallback = async (genAI, request, timeouts = [30000]) => {
       : timeouts;
     try {
       const model = genAI.getGenerativeModel(
-        { model: modelName },
+        {
+          model: modelName,
+          generationConfig: { responseMimeType: 'application/json' },
+        },
         { timeout: timeoutMs }
       );
       const result = await model.generateContent(request);
@@ -45,6 +48,36 @@ const generateWithFallback = async (genAI, request, timeouts = [30000]) => {
     }
   }
   throw lastError;
+};
+
+const VALID_CATEGORIES = ['top', 'bottom', 'outerwear', 'shoes', 'accessory'];
+const VALID_SEASONS = ['winter', 'summer', 'autumn', 'spring', 'all_season'];
+const VALID_STYLES = ['casual', 'formal', 'sporty'];
+const HEX_REGEX = /^#[0-9A-Fa-f]{6}$/;
+
+const normalizeTags = (raw) => {
+  if (!raw || typeof raw !== 'object') return null;
+
+  const category = typeof raw.category === 'string' ? raw.category.toLowerCase().trim() : '';
+  if (!VALID_CATEGORIES.includes(category)) {
+    return null; // Kategori bu 5 türden biri değilse kullanıcı elle girsin
+  }
+
+  const season = typeof raw.season === 'string' ? raw.season.toLowerCase().trim() : '';
+  const style = typeof raw.style === 'string' ? raw.style.toLowerCase().trim() : '';
+  const colorHex = typeof raw.color_hex === 'string' && HEX_REGEX.test(raw.color_hex.trim())
+    ? raw.color_hex.trim()
+    : '#9CA3AF';
+
+  return {
+    category,
+    subcategory: typeof raw.subcategory === 'string' ? raw.subcategory.trim() : '',
+    primary_color: typeof raw.primary_color === 'string' ? raw.primary_color.trim() : '',
+    color_hex: colorHex,
+    secondary_color: typeof raw.secondary_color === 'string' ? raw.secondary_color.trim() : '',
+    season: VALID_SEASONS.includes(season) ? season : 'all_season',
+    style: VALID_STYLES.includes(style) ? style : 'casual',
+  };
 };
 
 // --- 1. Kıyafet Görseli Analizi (Otomatik Etiketleme) ---
@@ -100,7 +133,8 @@ Yalnızca ve yalnızca aşağıdaki JSON formatında saf bir JSON çıktısı ve
     const responseText = result.response.text();
     // JSON bloğunu temizleme
     const cleanJson = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
-    return JSON.parse(cleanJson);
+    const parsed = JSON.parse(cleanJson);
+    return normalizeTags(parsed);
   } catch (error) {
     console.warn('Gemini kıyafet analizi hatası:', error.message || error);
     return null;
@@ -180,13 +214,18 @@ export const recommendOutfitWithGemini = async (wardrobeItems, weatherData, pref
       }
     }
 
+    const weatherSection = weatherData
+      ? `HAVA DURUMU:
+- Sıcaklık: ${weatherData.temperature}°C (Hissedilen: ${weatherData.apparentTemperature}°C)
+- Durum: ${weatherData.label} (${weatherData.condition})
+- Yağış: ${weatherData.precipitation} mm, Rüzgar: ${weatherData.windSpeed} km/s`
+      : `HAVA DURUMU:
+- Hava durumu bilinmiyor; mevsime uygun, katmanlı bir kombin seç.`;
+
     const prompt = `Sen profesyonel bir stilist ve moda danışmanısın.
 Görevin, kullanıcının gardırobundaki mevcut kıyafetlerden BUGÜNKÜ HAVA DURUMUNA ve RENK UYUMU KURALLARINA göre en şık kombini seçmek.
 
-HAVA DURUMU:
-- Sıcaklık: ${weatherData.temperature}°C (Hissedilen: ${weatherData.apparentTemperature}°C)
-- Durum: ${weatherData.label} (${weatherData.condition})
-- Yağış: ${weatherData.precipitation} mm, Rüzgar: ${weatherData.windSpeed} km/s${preferencesSection}
+${weatherSection}${preferencesSection}
 
 KULLANICININ GARDIROBU (Mevcut Parçalar):
 ${JSON.stringify(itemsSummary, null, 2)}
@@ -200,6 +239,7 @@ KURALLAR:
 6. Beğenilen kombinlerdeki renk ve tarz eğilimlerine yakın seçim yap.
 7. Beğenilmeyen kombini aynen tekrar önerme.
 8. Son 7 günde giyilen kombinlerden birini aynen tekrar önerme. Son 2 günde giyilen üst parçaları mümkünse kullanma; başka uygun üst yoksa kullanabilirsin.
+9. Uygunsa ve gardıropta varsa en fazla 2 aksesuar ekleyebilirsin (şapka, gözlük, atkı, kemer); hava ve tarzla uyumlu olsun. Zorunlu değil.
 
 Lütfen SADECE aşağıdaki JSON formatında yanıt ver (başka metin ekleme):
 {
@@ -215,16 +255,40 @@ Lütfen SADECE aşağıdaki JSON formatında yanıt ver (başka metin ekleme):
     const cleanJson = text.replace(/```json/g, '').replace(/```/g, '').trim();
     const parsed = JSON.parse(cleanJson);
 
-    // Seçilen kıyafetlerin orijinal objelerini eşleştir
-    const selectedItems = wardrobeItems.filter((i) => parsed.selected_item_ids.includes(i.id));
+    // AI çıktısını ve seçilen parçaları doğrula
+    if (!parsed || !Array.isArray(parsed.selected_item_ids)) {
+      return generateRuleBasedOutfit(wardrobeItems, weatherData);
+    }
+
+    // Seçilen kıyafetleri gardıropla eşleştir ve kategori sınırlarını uygula:
+    // top: 1, bottom: 1, outerwear: 1, shoes: 1, accessory: 2
+    const wardrobeMap = new Map(wardrobeItems.map((i) => [i.id, i]));
+    const counts = { top: 0, bottom: 0, outerwear: 0, shoes: 0, accessory: 0 };
+    const cappedItems = [];
+
+    for (const id of parsed.selected_item_ids) {
+      const item = wardrobeMap.get(id);
+      if (!item) continue;
+      const cat = item.category;
+      const limit = cat === 'accessory' ? 2 : 1;
+      if ((counts[cat] || 0) < limit) {
+        counts[cat] = (counts[cat] || 0) + 1;
+        cappedItems.push(item);
+      }
+    }
+
+    // top veya bottom yoksa kural tabanlı yedeğe düş
+    if (counts.top < 1 || counts.bottom < 1) {
+      return generateRuleBasedOutfit(wardrobeItems, weatherData);
+    }
 
     return {
       source: 'ai',
-      title: parsed.title || 'Günün Önerilen Kombini',
-      weather_reasoning: parsed.weather_reasoning || 'Bugünkü hava şartlarına göre seçildi.',
+      title: parsed.title || (weatherData ? 'Günün Önerilen Kombini' : 'Günün Kombini'),
+      weather_reasoning: parsed.weather_reasoning || (weatherData ? 'Bugünkü hava şartlarına göre seçildi.' : 'Mevsime uygun katmanlı parçalar seçildi.'),
       color_reasoning: parsed.color_reasoning || 'Renkler estetik olarak dengelendi.',
       styling_tips: parsed.styling_tips || 'Şık ve rahat bir gün dileriz.',
-      selectedItems: selectedItems.length > 0 ? selectedItems : wardrobeItems.slice(0, 2),
+      selectedItems: cappedItems,
     };
   } catch (error) {
     console.warn('Gemini kombin önerisi hatası:', error.message || error);
@@ -238,28 +302,50 @@ const generateRuleBasedOutfit = (items, weather) => {
   const bottoms = items.filter((i) => i.category === 'bottom');
   const outers = items.filter((i) => i.category === 'outerwear');
   const shoes = items.filter((i) => i.category === 'shoes');
+  const accessories = items.filter((i) => i.category === 'accessory');
 
   const selected = [];
   if (tops.length > 0) selected.push(tops[0]);
   if (bottoms.length > 0) selected.push(bottoms[0]);
 
-  const isCold = weather.temperature < 18 || weather.precipitation > 0;
-  if (isCold && outers.length > 0) {
-    selected.push(outers[0]);
+  if (weather) {
+    const isCold = weather.temperature < 18 || weather.precipitation > 0;
+    if (isCold && outers.length > 0) {
+      selected.push(outers[0]);
+    }
+  } else {
+    // Hava durumu yoksa mevsime uygun katman olarak varsa dış giyim ekle
+    if (outers.length > 0) {
+      selected.push(outers[0]);
+    }
   }
+
   if (shoes.length > 0) {
     selected.push(shoes[0]);
+  }
+
+  if (accessories.length > 0) {
+    selected.push(accessories[0]);
   }
 
   // Eğer hiç top/bottom bulunamadıysa var olan ilk 2-3 parçayı seç
   const finalItems = selected.length > 0 ? selected : items.slice(0, 2);
 
+  const title = weather
+    ? `${weather.label} İçin Günün Kombini`
+    : 'Günün Kombini';
+  const weatherReasoning = weather
+    ? `Hava ${weather.temperature}°C olduğu için günün sıcaklığına uygun parçalar eşleştirildi.`
+    : 'Hava bilgisi alınamadığı için gardırobunuzdan dengeli ve katmanlı parçalar seçildi.';
+
   return {
     source: 'rules',
-    title: `${weather.label} İçin Günün Kombini`,
-    weather_reasoning: `Hava ${weather.temperature}°C olduğu için günün sıcaklığına uygun parçalar eşleştirildi.`,
+    title,
+    weather_reasoning: weatherReasoning,
     color_reasoning: 'Gardırobunuzdaki parçalar dengeli renk tonlarıyla eşleştirildi.',
-    styling_tips: 'Rahat sneakerlar veya hafif aksesuarlarla görünümünüzü tamamlayabilirsiniz.',
+    styling_tips: weather
+      ? 'Rahat sneakerlar veya hafif aksesuarlarla görünümünüzü tamamlayabilirsiniz.'
+      : 'Hava şartlarına göre yanınıza uygun bir ceket veya şemsiye alabilirsiniz.',
     selectedItems: finalItems,
   };
 };

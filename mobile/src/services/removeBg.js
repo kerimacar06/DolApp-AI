@@ -1,52 +1,18 @@
 import * as FileSystem from 'expo-file-system/legacy';
 
-// Arka Plan Temizleme Servisi (remove.bg API + Hugging Face RMBG Fallback)
-
-const REMOVE_BG_API_KEY = process.env.EXPO_PUBLIC_REMOVE_BG_API_KEY || '';
+// Arka Plan Temizleme Servisi (Ücretsiz Hugging Face RMBG - Gradio 5 API)
 
 /**
- * Fotoğrafın arka planını kaldırıp şeffaf PNG formatında data URI (base64) veya yerel URI döner.
+ * Fotoğrafın arka planını kaldırıp şeffaf PNG formatında yerel URI döner.
  * @param {string} localImageUri Telefon üzerindeki görselin yerel dosya yolu (file://...)
- * @returns {Promise<string>} Şeffaf görsel URI'si (data:image/png;base64,... veya file://...)
+ * @returns {Promise<{ uri: string, removed: boolean }>} Görsel URI'si ve silinme durumu
  */
 export const removeBackground = async (localImageUri) => {
-  // 1. YOL: remove.bg API (Eğer API Key girilmişse)
-  if (REMOVE_BG_API_KEY && !REMOVE_BG_API_KEY.includes('your-remove-bg')) {
-    try {
-      console.log('remove.bg API çağrılıyor...');
-      const uploadRes = await FileSystem.uploadAsync('https://api.remove.bg/v1.0/removebg', localImageUri, {
-        fieldName: 'image_file',
-        httpMethod: 'POST',
-        uploadType: FileSystem.FileSystemUploadType.MULTIPART,
-        headers: {
-          'X-Api-Key': REMOVE_BG_API_KEY,
-          'Accept': 'application/json',
-        },
-        parameters: {
-          size: 'auto',
-        },
-      });
-
-      if (uploadRes.status === 200 && uploadRes.body) {
-        const parsed = JSON.parse(uploadRes.body);
-        if (parsed?.data?.result_b64) {
-          return `data:image/png;base64,${parsed.data.result_b64}`;
-        }
-        console.warn('remove.bg JSON yanıtında result_b64 bulunamadı:', uploadRes.body);
-      } else {
-        console.warn(`remove.bg başarısız (${uploadRes.status}): ${uploadRes.body}. Fallback yöntemine geçiliyor...`);
-      }
-    } catch (err) {
-      console.warn('remove.bg bağlantı hatası:', err.message);
-    }
-  }
-
-  // 2. YOL (ÜCRETSİZ FALLBACK): Hugging Face Free RMBG (Gradio 5 API)
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 60000);
 
   try {
-    console.log('Ücretsiz Hugging Face RMBG (Gradio 5) fallback deneniyor...');
+    console.log('Ücretsiz Hugging Face RMBG (Gradio 5) ile arka plan temizleniyor...');
 
     // MIME türü ve base64 verisini hazırla
     let mimeType = 'image/jpeg';
@@ -122,17 +88,17 @@ export const removeBackground = async (localImageUri) => {
 
     if (downloadRes.status === 200 && downloadRes.uri) {
       console.log('Hugging Face RMBG başarıyla arka planı sildi:', downloadRes.uri);
-      return downloadRes.uri;
+      return { uri: downloadRes.uri, removed: true };
     } else {
       throw new Error(`Görsel indirme başarısız (status: ${downloadRes.status})`);
     }
   } catch (hfErr) {
-    console.warn('Hugging Face RMBG fallback hatası:', hfErr.message);
+    console.warn('Hugging Face RMBG hatası:', hfErr.message);
   } finally {
     clearTimeout(timeoutId);
   }
 
-  // 3. YOL: Eğer internet veya API yoksa görseli olduğu gibi döndür (Kullanıcı deneyimi bozulmasın)
-  console.log('Arka plan silme API servislerine ulaşılamadı, orijinal görsel kullanılıyor.');
-  return localImageUri;
+  // Fallback: Başarısız olursa orijinal görseli kullan
+  console.log('Arka plan silinemedi, orijinal görsel kullanılıyor.');
+  return { uri: localImageUri, removed: false };
 };

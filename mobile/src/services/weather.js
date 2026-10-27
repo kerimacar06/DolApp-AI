@@ -50,19 +50,7 @@ export const fetchWeatherData = async (latitude = 41.0082, longitude = 28.9784) 
       raw: current
     };
   } catch (error) {
-    console.error('Hava durumu verisi alınamadı:', error);
-    // İnternet veya GPS yoksa güvenli varsayılan veri (18°C Ilık)
-    return {
-      temperature: 19,
-      apparentTemperature: 18,
-      humidity: 55,
-      precipitation: 0,
-      windSpeed: 10,
-      weatherCode: 1,
-      label: 'Parçalı Bulutlu',
-      icon: '⛅',
-      condition: 'mild',
-      recommendation: 'Ilık bir hava, gömlek veya ince kazak tercih edebilirsin.'
-    };
+    console.warn('Hava durumu verisi alınamadı:', error.message || error);
+    return null;
   }
 };
