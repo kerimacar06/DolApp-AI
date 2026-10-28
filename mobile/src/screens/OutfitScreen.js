@@ -63,6 +63,7 @@ export default function OutfitScreen({
   onNavigateToAdd,
   ensureOutfitSaved,
   onLoadPlannedOutfit,
+  explanationUpdating = false,
 }) {
   const [planModalVisible, setPlanModalVisible] = useState(false);
   const [todayPlan, setTodayPlan] = useState(null);
@@ -201,7 +202,7 @@ export default function OutfitScreen({
         </View>
       ) : recommendedOutfit ? (
         <View style={styles.outfitContainer}>
-          <Text style={styles.outfitTitle}>{recommendedOutfit.title}</Text>
+          <Text style={[styles.outfitTitle, explanationUpdating && styles.dimmed]}>{recommendedOutfit.title}</Text>
           {recommendedOutfit.source === 'rules' && (
             <Text style={styles.rulesNotice}>
               AI şu an kullanılamıyor, basit kurallarla önerildi.
@@ -258,136 +259,164 @@ export default function OutfitScreen({
             })}
           </View>
 
-          {/* Kombin Eylemleri (Beğendim, Beğenmedim, Favori, Bugün Giydim) */}
+          {/* Kombin Eylemleri: 1. Satır: Beğendim · Beğenmedim · Favori, 2. Satır: Bugün Giydim · Planla */}
           {isConfigured && (
-            <View style={styles.outfitActionsRow}>
-              <TouchableOpacity
-                style={[
-                  styles.actionButton,
-                  outfitFeedback === 'liked' && styles.actionButtonActiveLike,
-                ]}
-                onPress={() => onFeedback('liked')}
-                disabled={actionLoading}
-              >
-                <ThumbsUp
-                  size={16}
-                  color={outfitFeedback === 'liked' ? '#2563EB' : '#64748B'}
-                  fill={outfitFeedback === 'liked' ? '#2563EB' : 'none'}
-                />
-                <Text
+            <View style={styles.outfitActionsWrapper}>
+              <View style={styles.outfitActionsRow}>
+                <TouchableOpacity
                   style={[
-                    styles.actionButtonText,
-                    outfitFeedback === 'liked' && styles.actionButtonTextActiveLike,
+                    styles.actionButton,
+                    outfitFeedback === 'liked' && styles.actionButtonActiveLike,
                   ]}
+                  onPress={() => onFeedback('liked')}
+                  disabled={actionLoading}
                 >
-                  Beğendim
-                </Text>
-              </TouchableOpacity>
+                  <ThumbsUp
+                    size={16}
+                    color={outfitFeedback === 'liked' ? '#2563EB' : '#64748B'}
+                    fill={outfitFeedback === 'liked' ? '#2563EB' : 'none'}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    style={[
+                      styles.actionButtonText,
+                      outfitFeedback === 'liked' && styles.actionButtonTextActiveLike,
+                    ]}
+                  >
+                    Beğendim
+                  </Text>
+                </TouchableOpacity>
 
-              <TouchableOpacity
-                style={[
-                  styles.actionButton,
-                  outfitFeedback === 'disliked' && styles.actionButtonActiveDislike,
-                ]}
-                onPress={() => onFeedback('disliked')}
-                disabled={actionLoading}
-              >
-                <ThumbsDown
-                  size={16}
-                  color={outfitFeedback === 'disliked' ? '#EF4444' : '#64748B'}
-                  fill={outfitFeedback === 'disliked' ? '#EF4444' : 'none'}
-                />
-                <Text
+                <TouchableOpacity
                   style={[
-                    styles.actionButtonText,
-                    outfitFeedback === 'disliked' && styles.actionButtonTextActiveDislike,
+                    styles.actionButton,
+                    outfitFeedback === 'disliked' && styles.actionButtonActiveDislike,
                   ]}
+                  onPress={() => onFeedback('disliked')}
+                  disabled={actionLoading}
                 >
-                  Beğenmedim
-                </Text>
-              </TouchableOpacity>
+                  <ThumbsDown
+                    size={16}
+                    color={outfitFeedback === 'disliked' ? '#EF4444' : '#64748B'}
+                    fill={outfitFeedback === 'disliked' ? '#EF4444' : 'none'}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    style={[
+                      styles.actionButtonText,
+                      outfitFeedback === 'disliked' && styles.actionButtonTextActiveDislike,
+                    ]}
+                  >
+                    Beğenmedim
+                  </Text>
+                </TouchableOpacity>
 
-              <TouchableOpacity
-                style={[
-                  styles.actionButton,
-                  isOutfitFavorite && styles.actionButtonActiveFav,
-                ]}
-                onPress={onToggleFavorite}
-                disabled={actionLoading}
-              >
-                <Star
-                  size={16}
-                  color={isOutfitFavorite ? '#EAB308' : '#64748B'}
-                  fill={isOutfitFavorite ? '#EAB308' : 'none'}
-                />
-                <Text
+                <TouchableOpacity
                   style={[
-                    styles.actionButtonText,
-                    isOutfitFavorite && styles.actionButtonTextActiveFav,
+                    styles.actionButton,
+                    isOutfitFavorite && styles.actionButtonActiveFav,
                   ]}
+                  onPress={onToggleFavorite}
+                  disabled={actionLoading}
                 >
-                  Favori
-                </Text>
-              </TouchableOpacity>
+                  <Star
+                    size={16}
+                    color={isOutfitFavorite ? '#EAB308' : '#64748B'}
+                    fill={isOutfitFavorite ? '#EAB308' : 'none'}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    style={[
+                      styles.actionButtonText,
+                      isOutfitFavorite && styles.actionButtonTextActiveFav,
+                    ]}
+                  >
+                    Favori
+                  </Text>
+                </TouchableOpacity>
+              </View>
 
-              <TouchableOpacity
-                style={[
-                  styles.actionButton,
-                  wornToday && styles.actionButtonActiveWorn,
-                ]}
-                onPress={onToggleWornToday}
-                disabled={actionLoading}
-              >
-                <CalendarCheck
-                  size={16}
-                  color={wornToday ? '#10B981' : '#64748B'}
-                />
-                <Text
+              <View style={styles.outfitActionsRow}>
+                <TouchableOpacity
                   style={[
-                    styles.actionButtonText,
-                    wornToday && styles.actionButtonTextActiveWorn,
+                    styles.actionButton,
+                    wornToday && styles.actionButtonActiveWorn,
                   ]}
+                  onPress={onToggleWornToday}
+                  disabled={actionLoading}
                 >
-                  Bugün Giydim
-                </Text>
-              </TouchableOpacity>
+                  <CalendarCheck
+                    size={16}
+                    color={wornToday ? '#10B981' : '#64748B'}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    style={[
+                      styles.actionButtonText,
+                      wornToday && styles.actionButtonTextActiveWorn,
+                    ]}
+                  >
+                    Bugün Giydim
+                  </Text>
+                </TouchableOpacity>
 
-              <TouchableOpacity
-                style={styles.actionButton}
-                onPress={() => setPlanModalVisible(true)}
-                disabled={actionLoading}
-              >
-                <CalendarPlus size={16} color="#64748B" />
-                <Text style={styles.actionButtonText}>Planla</Text>
-              </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.actionButton}
+                  onPress={() => setPlanModalVisible(true)}
+                  disabled={actionLoading}
+                >
+                  <CalendarPlus size={16} color="#64748B" />
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={styles.actionButtonText}>
+                    Planla
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
           )}
 
           {/* Stil ve İklim Nedenleri (AI Gerekçeleri) */}
           <View style={styles.reasoningCard}>
-            <Text style={styles.reasoningHeader}>Neden Bu Kombin?</Text>
-
-            <View style={styles.reasoningItem}>
-              <Sun size={16} color="#EAB308" style={styles.reasoningIcon} />
-              <View style={styles.reasoningTextWrapper}>
-                <Text style={styles.reasoningSubtitle}>Hava Durumu Uyumu</Text>
-                <Text style={styles.reasoningBody}>{recommendedOutfit.weather_reasoning}</Text>
-              </View>
+            <View style={styles.reasoningHeaderRow}>
+              <Text style={styles.reasoningHeader}>Neden Bu Kombin?</Text>
+              {explanationUpdating && (
+                <View style={styles.updatingBadge}>
+                  <ActivityIndicator size="small" color="#4F46E5" />
+                  <Text style={styles.updatingBadgeText}>Yeni kombine göre güncelleniyor…</Text>
+                </View>
+              )}
             </View>
 
-            <View style={styles.reasoningItem}>
-              <Palette size={16} color="#EC4899" style={styles.reasoningIcon} />
-              <View style={styles.reasoningTextWrapper}>
-                <Text style={styles.reasoningSubtitle}>Renk Teorisi & Estetik</Text>
-                <Text style={styles.reasoningBody}>{recommendedOutfit.color_reasoning}</Text>
+            <View style={explanationUpdating ? styles.dimmed : null}>
+              <View style={styles.reasoningItem}>
+                <Sun size={16} color="#EAB308" style={styles.reasoningIcon} />
+                <View style={styles.reasoningTextWrapper}>
+                  <Text style={styles.reasoningSubtitle}>Hava Durumu Uyumu</Text>
+                  <Text style={styles.reasoningBody}>{recommendedOutfit.weather_reasoning}</Text>
+                </View>
               </View>
-            </View>
 
-            {recommendedOutfit.styling_tips && (
-              <View style={styles.stylingTipBanner}>
-                <Text style={styles.stylingTipText}>✨ {recommendedOutfit.styling_tips}</Text>
+              <View style={styles.reasoningItem}>
+                <Palette size={16} color="#EC4899" style={styles.reasoningIcon} />
+                <View style={styles.reasoningTextWrapper}>
+                  <Text style={styles.reasoningSubtitle}>Renk Teorisi & Estetik</Text>
+                  <Text style={styles.reasoningBody}>{recommendedOutfit.color_reasoning}</Text>
+                </View>
               </View>
-            )}
+
+              {recommendedOutfit.styling_tips && (
+                <View style={styles.stylingTipBanner}>
+                  <Text style={styles.stylingTipText}>✨ {recommendedOutfit.styling_tips}</Text>
+                </View>
+              )}
+            </View>
           </View>
         </View>
       ) : (
@@ -704,21 +733,23 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#334155',
   },
+  outfitActionsWrapper: {
+    marginTop: 14,
+    marginBottom: 10,
+    gap: 8,
+  },
   outfitActionsRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 6,
-    marginTop: 14,
-    marginBottom: 8,
+    gap: 8,
   },
   actionButton: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
+    gap: 5,
     paddingVertical: 10,
-    paddingHorizontal: 2,
+    paddingHorizontal: 4,
     borderRadius: 10,
     backgroundColor: '#F1F5F9',
     borderWidth: 1,
@@ -741,7 +772,8 @@ const styles = StyleSheet.create({
     borderColor: '#6EE7B7',
   },
   actionButtonText: {
-    fontSize: 11,
+    flexShrink: 1, // büyük yazı tipinde ikonu kutudan itmesin, gerekirse küçülsün
+    fontSize: 11.5,
     fontWeight: '600',
     color: '#64748B',
   },
@@ -766,11 +798,31 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 14,
   },
+  reasoningHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 10,
+  },
   reasoningHeader: {
     fontSize: 14,
     fontWeight: '700',
     color: '#0F172A',
-    marginBottom: 10,
+  },
+  updatingBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  updatingBadgeText: {
+    fontSize: 11,
+    color: '#4F46E5',
+    fontWeight: '500',
+  },
+  dimmed: {
+    opacity: 0.5,
   },
   reasoningItem: {
     flexDirection: 'row',

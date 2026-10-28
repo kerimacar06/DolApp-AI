@@ -54,7 +54,8 @@ describe('kıyafet analizi (analyzeGarmentWithGemini)', () => {
     mockResponses = ['{"category":"Top","subcategory":"Gömlek","primary_color":"Mavi","color_hex":"mavi","season":"yaz","style":"şık"}'];
     const tags = await gemini.analyzeGarmentWithGemini('file:///foto.jpg');
     expect(tags).toEqual(expect.objectContaining({
-      category: 'top', subcategory: 'Gömlek', color_hex: '#9CA3AF', season: 'all_season', style: 'casual',
+      category: 'top', subcategory: 'Gömlek', color_hex: '#9CA3AF',
+      seasons: ['spring', 'summer', 'autumn', 'winter'], styles: ['casual'],
     }));
   });
 

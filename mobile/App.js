@@ -38,6 +38,7 @@ export default function App() {
     wornToday, actionLoading, handleGenerateOutfit, ensureOutfitSaved,
     handleFeedback, handleToggleFavorite, handleToggleWornToday,
     applyItemsUpdate, handleOutfitChanged, loadPlannedOutfit,
+    explanationUpdating,
   } = outfit;
 
   // Parça seçici modal hook'u
@@ -110,6 +111,7 @@ export default function App() {
               ensureOutfitSaved={ensureOutfitSaved}
               onLoadPlannedOutfit={loadPlannedOutfit}
               savedOutfitId={outfit.savedOutfitId}
+              explanationUpdating={explanationUpdating}
             />
           )}
 

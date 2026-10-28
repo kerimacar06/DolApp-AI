@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Alert } from 'react-native';
 import {
   saveOutfit,
@@ -8,7 +8,7 @@ import {
   getPreferenceSignals,
   getOutfitState,
 } from '../services/supabase';
-import { recommendOutfitWithGemini } from '../services/gemini';
+import { recommendOutfitWithGemini, explainOutfitWithGemini } from '../services/gemini';
 import { saveDailyOutfit, loadDailyOutfit } from '../services/cache';
 
 export function useOutfit(clothes = [], weather = null, loadingWeather = false, activeTab = 'outfit') {
@@ -21,6 +21,68 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
   const [wornToday, setWornToday] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
 
+  // Kombin düzenlenince açıklama ("Neden Bu Kombin?") yeni parçalara göre yenilenir
+  const [explanationUpdating, setExplanationUpdating] = useState(false);
+  const explainTimer = useRef(null);
+  const explainRequest = useRef(0);
+  // Gecikmeli yanıt geldiğinde en güncel kombine ve kayıt kimliğine bakmak için
+  const outfitRef = useRef(null);
+  const savedIdRef = useRef(null);
+  outfitRef.current = recommendedOutfit;
+  savedIdRef.current = savedOutfitId;
+
+  // Bekleyen açıklama yenilemesini iptal eder (yeni öneri ya da plan yüklenince eski yanıt yazılmasın)
+  const cancelExplanationRefresh = () => {
+    clearTimeout(explainTimer.current);
+    explainRequest.current += 1;
+    setExplanationUpdating(false);
+  };
+
+  // Art arda düzenlemelerde AI kotası harcanmasın diye yalnızca son düzenlemeden sonra istek atılır
+  const scheduleExplanationRefresh = (items) => {
+    clearTimeout(explainTimer.current);
+    const requestId = ++explainRequest.current;
+    if (!items || items.length === 0) {
+      setExplanationUpdating(false);
+      return;
+    }
+    setExplanationUpdating(true);
+    explainTimer.current = setTimeout(async () => {
+      const explanation = await explainOutfitWithGemini(items, weather);
+      if (requestId !== explainRequest.current) return; // bu arada yeni bir düzenleme ya da öneri geldi
+      setExplanationUpdating(false);
+
+      const current = outfitRef.current;
+      const sameItems =
+        current?.selectedItems &&
+        current.selectedItems.map((i) => i.id).join(',') === items.map((i) => i.id).join(',');
+      if (!explanation || !sameItems) return;
+
+      const texts = {
+        title: explanation.title,
+        weather_reasoning: explanation.weather_reasoning,
+        color_reasoning: explanation.color_reasoning,
+        styling_tips: explanation.styling_tips,
+      };
+      const updated = { ...current, ...texts };
+      setRecommendedOutfit(updated);
+      const outfitId = savedIdRef.current;
+      saveDailyOutfit(updated, outfitId).catch((err) =>
+        console.warn('Günün kombini önbelleği güncellenemedi:', err)
+      );
+      if (outfitId) {
+        updateOutfit(outfitId, {
+          title: texts.title,
+          reasoning: texts.weather_reasoning, // hava açıklaması "reasoning" sütununda
+          color_reasoning: texts.color_reasoning,
+          styling_tips: texts.styling_tips,
+        }).catch((err) => console.warn('Kombin açıklaması kaydedilemedi:', err.message || err));
+      }
+    }, 1500);
+  };
+
+  useEffect(() => () => clearTimeout(explainTimer.current), []);
+
   // Kombin Önerisi Oluştur ("Yeniden Öner" her zaman yeni istek atar ve önbelleği ezer)
   const handleGenerateOutfit = async (customClothesList = null) => {
     const listToUse = customClothesList || clothes;
@@ -29,6 +91,7 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
       return;
     }
     setLoadingOutfit(true);
+    cancelExplanationRefresh();
     // Yeni kombin gelince eylem durumlarını sıfırla
     setSavedOutfitId(null);
     setOutfitFeedback(null);
@@ -179,6 +242,7 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
     saveDailyOutfit(updatedOutfit, savedOutfitId).catch((err) =>
       console.warn('Günün kombini önbelleği güncellenemedi:', err)
     );
+    scheduleExplanationRefresh(updatedOutfit.selectedItems);
   };
 
   // Başka sekmeden dönüldüğünde son durumu yenile
@@ -221,6 +285,7 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
         saveDailyOutfit(updatedOutfitObj, savedOutfitId).catch((err) =>
           console.warn('Günün kombini önbelleği güncellenemedi:', err)
         );
+        scheduleExplanationRefresh(newSelectedItems);
       } catch (err) {
         Alert.alert('Hata', 'Kombin güncellenirken sorun oluştu: ' + err.message);
       } finally {
@@ -231,6 +296,7 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
       saveDailyOutfit(updatedOutfitObj, null).catch((err) =>
         console.warn('Günün kombini önbelleği güncellenemedi:', err)
       );
+      scheduleExplanationRefresh(newSelectedItems);
     }
   };
 
@@ -296,6 +362,7 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
       selectedItems: matchedItems,
     };
 
+    cancelExplanationRefresh();
     setRecommendedOutfit(loadedOutfit);
     setSavedOutfitId(plan.outfit_id);
 
@@ -324,6 +391,7 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
     isOutfitFavorite,
     wornToday,
     actionLoading,
+    explanationUpdating,
     handleGenerateOutfit,
     ensureOutfitSaved,
     handleFeedback,

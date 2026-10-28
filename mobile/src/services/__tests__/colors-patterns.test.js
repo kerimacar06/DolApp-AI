@@ -141,13 +141,19 @@ describe('veritabanına kayıt: migration 004 çalıştırılmamışsa', () => {
 
   test('addCloth yeni sütunlar olmadan bir kez daha dener, ikincil renk adı yine kaydedilir', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    const { mod, inserted } = loadSupabase([{ data: null, error: missingColumn }, { data: { id: 'c1' }, error: null }]);
+    // PostgREST eksik sütunları birer birer bildirir
+    const missingHex = { code: 'PGRST204', message: "Could not find the 'secondary_color_hex' column of 'clothes' in the schema cache" };
+    const { mod, inserted } = loadSupabase([
+      { data: null, error: missingColumn },
+      { data: null, error: missingHex },
+      { data: { id: 'c1' }, error: null },
+    ]);
     const saved = await mod.addCloth(row);
     expect(saved).toEqual({ id: 'c1' });
-    expect(inserted).toHaveLength(2);
-    expect(inserted[1]).not.toHaveProperty('pattern');
-    expect(inserted[1]).not.toHaveProperty('secondary_color_hex');
-    expect(inserted[1].secondary_color).toBe('Beyaz');
+    expect(inserted).toHaveLength(3);
+    expect(inserted[2]).not.toHaveProperty('pattern');
+    expect(inserted[2]).not.toHaveProperty('secondary_color_hex');
+    expect(inserted[2].secondary_color).toBe('Beyaz');
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('migration_004'));
     warn.mockRestore();
   });

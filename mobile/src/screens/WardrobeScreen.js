@@ -16,6 +16,7 @@ import { CATEGORIES, PATTERN_LABELS } from '../theme';
 import EditGarmentModal from '../components/EditGarmentModal';
 import ColorDot from '../components/ColorDot';
 import { SEASON_OPTIONS, STYLE_OPTIONS } from '../components/GarmentForm';
+import { getSeasons, getStyles } from '../services/garmentTags';
 
 const { width } = Dimensions.get('window');
 
@@ -56,10 +57,10 @@ export default function WardrobeScreen({
     if (selectedCategory !== 'all' && c.category !== selectedCategory) {
       return false;
     }
-    if (selectedSeason !== 'all' && c.season !== selectedSeason) {
+    if (selectedSeason !== 'all' && !getSeasons(c).includes(selectedSeason)) {
       return false;
     }
-    if (selectedStyle !== 'all' && c.style !== selectedStyle) {
+    if (selectedStyle !== 'all' && !getStyles(c).includes(selectedStyle)) {
       return false;
     }
     if (searchQuery.trim()) {

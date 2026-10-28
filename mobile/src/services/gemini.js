@@ -1,6 +1,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { PATTERN_OPTIONS } from '../theme';
+import { getSeasons, getStyles, normalizeSeasons, normalizeStyles } from './garmentTags';
 
 const GEMINI_MODELS = ['gemini-3.5-flash', 'gemini-3.5-flash-lite'];
 const GEMINI_API_KEY = process.env.EXPO_PUBLIC_GEMINI_API_KEY || '';
@@ -52,8 +53,6 @@ const generateWithFallback = async (genAI, request, timeouts = [30000]) => {
 };
 
 const VALID_CATEGORIES = ['top', 'bottom', 'outerwear', 'shoes', 'accessory'];
-const VALID_SEASONS = ['winter', 'summer', 'autumn', 'spring', 'all_season'];
-const VALID_STYLES = ['casual', 'formal', 'sporty'];
 const HEX_REGEX = /^#[0-9A-Fa-f]{6}$/;
 const VALID_PATTERNS = PATTERN_OPTIONS.map((o) => o.id);
 
@@ -68,8 +67,6 @@ const normalizeTags = (raw) => {
     return null; // Kategori bu 5 türden biri değilse kullanıcı elle girsin
   }
 
-  const season = typeof raw.season === 'string' ? raw.season.toLowerCase().trim() : '';
-  const style = typeof raw.style === 'string' ? raw.style.toLowerCase().trim() : '';
   const colorHex = cleanHex(raw.color_hex) || '#9CA3AF';
   const primaryColor = cleanText(raw.primary_color);
   const pattern = cleanText(raw.pattern).toLowerCase();
@@ -87,8 +84,9 @@ const normalizeTags = (raw) => {
     secondary_color: secondaryColor,
     secondary_color_hex: secondaryHex,
     pattern: VALID_PATTERNS.includes(pattern) ? pattern : 'solid',
-    season: VALID_SEASONS.includes(season) ? season : 'all_season',
-    style: VALID_STYLES.includes(style) ? style : 'casual',
+    // Bir kıyafet birden fazla mevsim/tarza ait olabilir; eski tekil biçim de kabul edilir
+    seasons: normalizeSeasons(raw.seasons ?? raw.season),
+    styles: normalizeStyles(raw.styles ?? raw.style),
   };
 };
 
@@ -130,9 +128,11 @@ Yalnızca ve yalnızca aşağıdaki JSON formatında saf bir JSON çıktısı ve
   "secondary_color": "Kıyafette belirgin ikinci bir renk varsa (çizgi, ekose, parçalı renk, baskı) Türkçe adı; yoksa boş metin",
   "secondary_color_hex": "İkinci rengin #HexRenkKodu; yoksa boş metin",
   "pattern": "solid" | "striped" | "plaid" | "colorblock" | "patterned",
-  "season": "winter" | "summer" | "autumn" | "spring" | "all_season",
-  "style": "casual" | "formal" | "sporty"
+  "seasons": ["spring" | "summer" | "autumn" | "winter", ...],
+  "styles": ["casual" | "formal" | "sporty", ...]
 }
+seasons: Kıyafetin rahatça giyilebileceği TÜM mevsimler (1–4 tane). Örn: kalın kazak ["autumn", "winter"], tişört ["spring", "summer"], kot pantolon dört mevsim ["spring", "summer", "autumn", "winter"].
+styles: Uygun olduğu TÜM tarzlar (1–3 tane): casual = günlük, formal = şık, sporty = spor. Örn: beyaz sneaker ["casual", "sporty"], blazer ceket ["formal", "casual"].
 Desen: solid = düz/tek renk, striped = çizgili, plaid = ekose/kareli, colorblock = büyük renk blokları (ör. iki renkli mont), patterned = baskılı/desenli (çiçekli, puantiyeli, grafik baskı).
 Küçük logo, düğme, fermuar ve dikiş ikinci renk sayılmaz; bu durumda secondary_color boş ve pattern "solid" olur.`;
 
@@ -168,6 +168,31 @@ const laterTodayLine = (weatherData) => {
 - ${label} (${lt.fromTime}–${lt.toTime}): ${lt.summary}`;
 };
 
+// Hava durumu istem bölümü (kombin önerisi ve açıklama yenileme ortak kullanır)
+const buildWeatherSection = (weatherData) =>
+  weatherData
+    ? `HAVA DURUMU:
+- Sıcaklık: ${weatherData.temperature}°C (Hissedilen: ${weatherData.apparentTemperature}°C)
+- Durum: ${weatherData.label} (${weatherData.condition})
+- Yağış: ${weatherData.precipitation} mm, Rüzgar: ${weatherData.windSpeed} km/s${laterTodayLine(weatherData)}`
+    : `HAVA DURUMU:
+- Hava durumu bilinmiyor; mevsime uygun, katmanlı bir kombin seç.`;
+
+// AI'a gönderilen parça özeti
+const summarizeItems = (items) =>
+  items.map((item) => ({
+    id: item.id,
+    category: item.category,
+    subcategory: item.subcategory,
+    color: item.primary_color,
+    hex: item.color_hex,
+    // Çok renkli/desenli parçalarda ek bilgi; düz parçalarda alan hiç gönderilmez (JSON'da undefined düşer)
+    secondary_color: item.secondary_color || undefined,
+    pattern: item.pattern && item.pattern !== 'solid' ? item.pattern : undefined,
+    seasons: getSeasons(item),
+    styles: getStyles(item),
+  }));
+
 export const recommendOutfitWithGemini = async (wardrobeItems, weatherData, preferences = null) => {
   if (!wardrobeItems || wardrobeItems.length === 0) {
     return null;
@@ -183,18 +208,7 @@ export const recommendOutfitWithGemini = async (wardrobeItems, weatherData, pref
     const genAI = getGenAI();
 
     // Kıyafetlerin özetini hazırlayalım
-    const itemsSummary = wardrobeItems.map((item) => ({
-      id: item.id,
-      category: item.category,
-      subcategory: item.subcategory,
-      color: item.primary_color,
-      hex: item.color_hex,
-      // Çok renkli/desenli parçalarda ek bilgi; düz parçalarda alan hiç gönderilmez (JSON'da undefined düşer)
-      secondary_color: item.secondary_color || undefined,
-      pattern: item.pattern && item.pattern !== 'solid' ? item.pattern : undefined,
-      season: item.season,
-      style: item.style
-    }));
+    const itemsSummary = summarizeItems(wardrobeItems);
 
     // Kullanıcı tercihleri bölümü
     let preferencesSection = '';
@@ -242,13 +256,7 @@ export const recommendOutfitWithGemini = async (wardrobeItems, weatherData, pref
       }
     }
 
-    const weatherSection = weatherData
-      ? `HAVA DURUMU:
-- Sıcaklık: ${weatherData.temperature}°C (Hissedilen: ${weatherData.apparentTemperature}°C)
-- Durum: ${weatherData.label} (${weatherData.condition})
-- Yağış: ${weatherData.precipitation} mm, Rüzgar: ${weatherData.windSpeed} km/s${laterTodayLine(weatherData)}`
-      : `HAVA DURUMU:
-- Hava durumu bilinmiyor; mevsime uygun, katmanlı bir kombin seç.`;
+    const weatherSection = buildWeatherSection(weatherData);
 
     const prompt = `Sen profesyonel bir stilist ve moda danışmanısın.
 Görevin, kullanıcının gardırobundaki mevcut kıyafetlerden BUGÜNKÜ HAVA DURUMUNA ve RENK UYUMU KURALLARINA göre en şık kombini seçmek.
@@ -382,5 +390,100 @@ const generateRuleBasedOutfit = (items, weather) => {
       ? 'Rahat sneakerlar veya hafif aksesuarlarla görünümünüzü tamamlayabilirsiniz.'
       : 'Hava şartlarına göre yanınıza uygun bir ceket veya şemsiye alabilirsiniz.',
     selectedItems: finalItems,
+  };
+};
+
+// --- 3. Düzenlenen Kombinin Açıklamasını Yenileme ---
+
+const CATEGORY_NAMES = { top: 'üst', bottom: 'alt', outerwear: 'dış giyim', shoes: 'ayakkabı', accessory: 'aksesuar' };
+
+/**
+ * Kullanıcı kombini düzenleyince (parça değiştir/ekle/çıkar) açıklamayı yeni parçalara göre yeniden yazar.
+ * Parçalar değiştirilmez. AI'a ulaşılamazsa kurallarla, yalnızca kombindeki parçalara dayanan kısa bir açıklama döner.
+ * @returns {Promise<null | { source: 'ai' | 'rules', title, weather_reasoning, color_reasoning, styling_tips }>}
+ */
+export const explainOutfitWithGemini = async (items, weatherData) => {
+  if (!items || items.length === 0) return null;
+  if (!isGeminiConfigured()) return describeOutfitByRules(items, weatherData);
+
+  try {
+    const genAI = getGenAI();
+    const prompt = `Sen profesyonel bir stilist ve moda danışmanısın.
+Kullanıcı kombinini kendisi düzenledi. Aşağıdaki parçaları DEĞİŞTİRME; yalnızca bu kombini açıkla.
+
+${buildWeatherSection(weatherData)}
+
+KOMBİNDEKİ PARÇALAR (kombin tam olarak bunlardan oluşuyor):
+${JSON.stringify(summarizeItems(items), null, 2)}
+
+KURALLAR:
+1. Yalnızca listedeki parçaları kombinin parçası olarak anlat. Listede olmayan bir parçadan (ör. şapka, atkı, ceket) kombindeymiş gibi bahsetme.
+2. styling_tips'te kombinde olmayan bir parçayı yalnızca "eklenebilir" diye öneri olarak söyleyebilirsin.
+3. Hava uygunluğunu dürüstçe değerlendir: kombin hava için yetersizse (ör. soğuk ya da yağışlı havada dış giyim yok) bunu weather_reasoning'de nazikçe belirt.
+4. Günün geri kalanında yağış bekleniyorsa styling_tips'te şemsiyeyi hatırlat.
+
+Lütfen SADECE aşağıdaki JSON formatında yanıt ver (başka metin ekleme):
+{
+  "title": "Kombinin Başlığı",
+  "weather_reasoning": "Hava durumuna uygunluğu",
+  "color_reasoning": "Renk uyumu (renk teorisi)",
+  "styling_tips": "Pratik bir stil ipucu"
+}`;
+
+    const result = await generateWithFallback(genAI, prompt, [20000, 30000]);
+    const cleanJson = result.response.text().replace(/```json/g, '').replace(/```/g, '').trim();
+    const parsed = JSON.parse(cleanJson);
+    const weatherReasoning = cleanText(parsed?.weather_reasoning);
+    const colorReasoning = cleanText(parsed?.color_reasoning);
+    if (!weatherReasoning || !colorReasoning) {
+      console.warn('Gemini kombin açıklaması eksik geldi, kurallarla açıklanıyor.');
+      return describeOutfitByRules(items, weatherData);
+    }
+    return {
+      source: 'ai',
+      title: cleanText(parsed.title) || describeOutfitByRules(items, weatherData).title,
+      weather_reasoning: weatherReasoning,
+      color_reasoning: colorReasoning,
+      styling_tips: cleanText(parsed.styling_tips),
+    };
+  } catch (error) {
+    console.warn('Gemini kombin açıklaması hatası, kurallarla açıklanıyor:', error.message || error);
+    return describeOutfitByRules(items, weatherData);
+  }
+};
+
+// AI yokken: yalnızca kombindeki parçalara dayanan, uydurma içermeyen kısa açıklama
+const describeOutfitByRules = (items, weather) => {
+  const hasOuter = items.some((i) => i.category === 'outerwear');
+  const lt = weather?.laterToday;
+  const needsLayer = weather ? weather.temperature < 18 || weather.precipitation > 0 || Boolean(lt?.needsLayer) : false;
+
+  let weatherReasoning = weather ? `Hava ${weather.temperature}°C (${weather.label}).` : 'Hava bilgisi alınamadı.';
+  if (lt?.summary) {
+    weatherReasoning += ` ${lt.crossesMidnight ? 'Önümüzdeki saatlerde' : 'Günün geri kalanında'} ${lt.summary}.`;
+  }
+  if (needsLayer) {
+    weatherReasoning += hasOuter
+      ? ' Kombindeki dış giyim parçası serin havaya karşı koruma sağlar.'
+      : ' Kombinde dış giyim yok; serin hava için bir ceket ya da hırka eklemeyi düşünebilirsin.';
+  }
+
+  const colors = [];
+  for (const i of items) {
+    for (const c of [i.primary_color, i.secondary_color]) {
+      const name = cleanText(c);
+      if (name && !colors.some((x) => x.toLocaleLowerCase('tr-TR') === name.toLocaleLowerCase('tr-TR'))) colors.push(name);
+    }
+  }
+  const parts = items.map((i) => i.subcategory || CATEGORY_NAMES[i.category] || 'parça');
+
+  return {
+    source: 'rules',
+    title: weather ? `${weather.label} İçin Düzenlenmiş Kombin` : 'Düzenlenmiş Kombin',
+    weather_reasoning: weatherReasoning,
+    color_reasoning: colors.length
+      ? `Kombin ${parts.join(', ')} parçalarından oluşuyor; renkler: ${colors.join(', ')}.`
+      : `Kombin ${parts.join(', ')} parçalarından oluşuyor.`,
+    styling_tips: lt?.rain ? `${lt.rain.start}'dan sonra yağış bekleniyor; yanına şemsiye almayı unutma.` : '',
   };
 };

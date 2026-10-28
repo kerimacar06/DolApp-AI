@@ -6,8 +6,8 @@ export const INITIAL_GARMENT_FORM = {
   secondary_color: '',
   secondary_color_hex: '',
   pattern: 'solid',
-  season: 'all_season',
-  style: 'casual',
+  seasons: ['spring', 'summer', 'autumn', 'winter'],
+  styles: ['casual'],
 };
 
 export const CATEGORIES = [

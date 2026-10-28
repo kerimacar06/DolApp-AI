@@ -158,8 +158,8 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
           secondary_color: tags.secondary_color || '',
           secondary_color_hex: tags.secondary_color_hex || '',
           pattern: tags.pattern || 'solid',
-          season: tags.season || 'all_season',
-          style: tags.style || 'casual',
+          seasons: tags.seasons || INITIAL_GARMENT_FORM.seasons,
+          styles: tags.styles || INITIAL_GARMENT_FORM.styles,
         });
       }
     } catch (err) {

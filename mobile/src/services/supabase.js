@@ -62,28 +62,36 @@ export const getClothesWithCache = async () => {
 // Görsel alanları buradan değiştirilmez.
 const EDITABLE_CLOTH_FIELDS = [
   'category', 'subcategory', 'primary_color', 'color_hex',
-  'secondary_color', 'secondary_color_hex', 'pattern', 'season', 'style',
+  'secondary_color', 'secondary_color_hex', 'pattern',
+  'seasons', 'styles', 'season', 'style',
 ];
 
-// Migration 004 (ikincil renk kodu + desen) veritabanında çalıştırılmamışsa bu sütunlar yoktur.
-// O durumda kayıt bozulmasın diye bu iki alan olmadan bir kez daha denenir.
-const MIGRATION_004_FIELDS = ['secondary_color_hex', 'pattern'];
-
-const isMissingMigration004Column = (error) =>
-  error?.code === 'PGRST204' && MIGRATION_004_FIELDS.some((f) => (error.message || '').includes(`'${f}'`));
-
-const withoutMigration004Fields = (row) => {
-  const copy = { ...row };
-  MIGRATION_004_FIELDS.forEach((f) => delete copy[f]);
-  return copy;
+// Sonradan eklenen sütunlar ve onları ekleyen migration dosyası. Migration veritabanında
+// çalıştırılmamışsa sütun yoktur; kayıt bozulmasın diye o alan olmadan tekrar denenir.
+const OPTIONAL_CLOTH_COLUMNS = {
+  secondary_color_hex: 'supabase_migration_004_renk_desen.sql',
+  pattern: 'supabase_migration_004_renk_desen.sql',
+  seasons: 'supabase_migration_005_coklu_mevsim_tarz.sql',
+  styles: 'supabase_migration_005_coklu_mevsim_tarz.sql',
 };
 
-// Satırı yazar; yeni sütunlar yoksa uyarı verip onlarsız tekrar dener.
+// PostgREST "Could not find the 'pattern' column…" hatasındaki sütun (bizim isteğe bağlı sütunlarımızdan biriyse)
+const missingOptionalColumn = (error) => {
+  if (error?.code !== 'PGRST204') return null;
+  return Object.keys(OPTIONAL_CLOTH_COLUMNS).find((f) => (error.message || '').includes(`'${f}'`)) || null;
+};
+
+// Satırı yazar; isteğe bağlı bir sütun yoksa uyarı verip onsuz tekrar dener (her eksik sütun için bir kez).
 const writeClothRow = async (write, row) => {
-  let result = await write(row);
-  if (result.error && isMissingMigration004Column(result.error)) {
-    console.warn('Desen/ikincil renk kodu kaydedilemedi: supabase_migration_004_renk_desen.sql çalıştırılmamış.');
-    result = await write(withoutMigration004Fields(row));
+  let current = row;
+  let result = await write(current);
+  for (let i = 0; i < Object.keys(OPTIONAL_CLOTH_COLUMNS).length && result.error; i++) {
+    const column = missingOptionalColumn(result.error);
+    if (!column || !(column in current)) break;
+    console.warn(`"${column}" kaydedilemedi: ${OPTIONAL_CLOTH_COLUMNS[column]} çalıştırılmamış.`);
+    current = { ...current };
+    delete current[column];
+    result = await write(current);
   }
   return result;
 };

@@ -1,9 +1,18 @@
 import React from 'react';
 import { StyleSheet, Text, View, TextInput, TouchableOpacity } from 'react-native';
 import { PATTERN_OPTIONS } from '../theme';
+import {
+  ALL_SEASONS,
+  ALL_STYLES,
+  normalizeSeasons,
+  normalizeStyles,
+  isAllSeasons,
+  legacySeason,
+  legacyStyle,
+} from '../services/garmentTags';
 
 // Kıyafet etiket formu: "Kıyafet Ekle" ekranında ve kayıtlı kıyafeti düzenlerken ortak kullanılır.
-// value: { category, subcategory, primary_color, color_hex, secondary_color, secondary_color_hex, pattern, season, style }
+// value: { category, subcategory, primary_color, color_hex, secondary_color, secondary_color_hex, pattern, seasons, styles }
 // onChange(yeniDeğer) her değişiklikte tüm formu döndürür.
 
 export const CATEGORY_OPTIONS = [
@@ -15,7 +24,6 @@ export const CATEGORY_OPTIONS = [
 ];
 
 export const SEASON_OPTIONS = [
-  { id: 'all_season', label: 'Dört Mevsim' },
   { id: 'spring', label: 'İlkbahar' },
   { id: 'summer', label: 'Yaz' },
   { id: 'autumn', label: 'Sonbahar' },
@@ -52,29 +60,55 @@ const PillGroup = ({ options, selected, onSelect, disabled }) => (
 
 export default function GarmentForm({ value, onChange, disabled = false }) {
   const set = (key, v) => onChange({ ...value, [key]: v });
-  const hexValid = HEX_REGEX.test(value.color_hex || '');
-  const secHexValid = HEX_REGEX.test(value.secondary_color_hex || '');
+  const hexValid = HEX_REGEX.test(value?.color_hex || '');
+  const secHexValid = HEX_REGEX.test(value?.secondary_color_hex || '');
+
+  const seasons = normalizeSeasons(value?.seasons ?? value?.season);
+  const stylesList = normalizeStyles(value?.styles ?? value?.style);
+  const isAll = isAllSeasons(seasons);
+
+  const toggleSeason = (seasonId) => {
+    if (disabled) return;
+    if (seasons.includes(seasonId)) {
+      if (seasons.length <= 1) return;
+      set('seasons', seasons.filter((s) => s !== seasonId));
+    } else {
+      const next = [...seasons, seasonId];
+      set('seasons', ALL_SEASONS.filter((s) => next.includes(s)));
+    }
+  };
+
+  const toggleStyle = (styleId) => {
+    if (disabled) return;
+    if (stylesList.includes(styleId)) {
+      if (stylesList.length <= 1) return;
+      set('styles', stylesList.filter((s) => s !== styleId));
+    } else {
+      const next = [...stylesList, styleId];
+      set('styles', ALL_STYLES.filter((s) => next.includes(s)));
+    }
+  };
 
   return (
     <View>
       <Text style={styles.label}>Kıyafet Türü / Tanımı</Text>
       <TextInput
         style={styles.input}
-        value={value.subcategory}
+        value={value?.subcategory}
         onChangeText={(t) => set('subcategory', t)}
         placeholder="Örn: Lacivert Triko Kazak"
         editable={!disabled}
       />
 
       <Text style={styles.label}>Kategori</Text>
-      <PillGroup options={CATEGORY_OPTIONS} selected={value.category} onSelect={(v) => set('category', v)} disabled={disabled} />
+      <PillGroup options={CATEGORY_OPTIONS} selected={value?.category} onSelect={(v) => set('category', v)} disabled={disabled} />
 
       <View style={styles.row}>
         <View style={styles.colorNameCol}>
           <Text style={styles.label}>Ana Renk</Text>
           <TextInput
             style={styles.input}
-            value={value.primary_color}
+            value={value?.primary_color}
             onChangeText={(t) => set('primary_color', t)}
             placeholder="Örn: Lacivert"
             editable={!disabled}
@@ -85,8 +119,8 @@ export default function GarmentForm({ value, onChange, disabled = false }) {
           <View style={styles.hexInputRow}>
             <View style={[styles.swatch, { backgroundColor: hexValid ? value.color_hex : '#E2E8F0' }]} />
             <TextInput
-              style={[styles.input, styles.hexInput, !hexValid && value.color_hex ? styles.inputInvalid : null]}
-              value={value.color_hex}
+              style={[styles.input, styles.hexInput, !hexValid && value?.color_hex ? styles.inputInvalid : null]}
+              value={value?.color_hex}
               onChangeText={(t) => set('color_hex', t.trim())}
               placeholder="#1B2A4A"
               autoCapitalize="characters"
@@ -102,7 +136,7 @@ export default function GarmentForm({ value, onChange, disabled = false }) {
           <Text style={styles.label}>İkincil Renk (varsa)</Text>
           <TextInput
             style={styles.input}
-            value={value.secondary_color || ''}
+            value={value?.secondary_color || ''}
             onChangeText={(t) => set('secondary_color', t)}
             placeholder="Örn: Beyaz"
             editable={!disabled}
@@ -123,9 +157,9 @@ export default function GarmentForm({ value, onChange, disabled = false }) {
               style={[
                 styles.input,
                 styles.hexInput,
-                !secHexValid && value.secondary_color_hex ? styles.inputInvalid : null,
+                !secHexValid && value?.secondary_color_hex ? styles.inputInvalid : null,
               ]}
-              value={value.secondary_color_hex || ''}
+              value={value?.secondary_color_hex || ''}
               onChangeText={(t) => set('secondary_color_hex', t.trim())}
               placeholder="#FFFFFF"
               autoCapitalize="characters"
@@ -139,34 +173,81 @@ export default function GarmentForm({ value, onChange, disabled = false }) {
       <Text style={styles.label}>Desen</Text>
       <PillGroup
         options={PATTERN_OPTIONS}
-        selected={value.pattern || 'solid'}
+        selected={value?.pattern || 'solid'}
         onSelect={(v) => set('pattern', v)}
         disabled={disabled}
       />
 
       <Text style={styles.label}>Mevsim</Text>
-      <PillGroup options={SEASON_OPTIONS} selected={value.season} onSelect={(v) => set('season', v)} disabled={disabled} />
+      <View style={styles.pillGroup}>
+        <TouchableOpacity
+          key="all_season"
+          style={[styles.pill, isAll && styles.pillActive]}
+          onPress={() => !disabled && set('seasons', [...ALL_SEASONS])}
+          disabled={disabled}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: isAll }}
+        >
+          <Text style={[styles.pillText, isAll && styles.pillTextActive]}>Dört Mevsim</Text>
+        </TouchableOpacity>
+        {SEASON_OPTIONS.map((opt) => {
+          const active = seasons.includes(opt.id);
+          return (
+            <TouchableOpacity
+              key={opt.id}
+              style={[styles.pill, active && styles.pillActive]}
+              onPress={() => toggleSeason(opt.id)}
+              disabled={disabled}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: active }}
+            >
+              <Text style={[styles.pillText, active && styles.pillTextActive]}>{opt.label}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
 
       <Text style={styles.label}>Tarz</Text>
-      <PillGroup options={STYLE_OPTIONS} selected={value.style} onSelect={(v) => set('style', v)} disabled={disabled} />
+      <View style={styles.pillGroup}>
+        {STYLE_OPTIONS.map((opt) => {
+          const active = stylesList.includes(opt.id);
+          return (
+            <TouchableOpacity
+              key={opt.id}
+              style={[styles.pill, active && styles.pillActive]}
+              onPress={() => toggleStyle(opt.id)}
+              disabled={disabled}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: active }}
+            >
+              <Text style={[styles.pillText, active && styles.pillTextActive]}>{opt.label}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
     </View>
   );
 }
 
 // Kaydetmeden önce çağrılır; geçersiz alanları güvenli varsayılana çeker.
 export const normalizeGarmentForm = (form) => {
-  const secColor = (form.secondary_color || '').trim();
-  const secHex = HEX_REGEX.test(form.secondary_color_hex || '') ? form.secondary_color_hex : null;
+  const secColor = (form?.secondary_color || '').trim();
+  const secHex = HEX_REGEX.test(form?.secondary_color_hex || '') ? form.secondary_color_hex : null;
+  const seasons = normalizeSeasons(form?.seasons ?? form?.season);
+  const styles = normalizeStyles(form?.styles ?? form?.style);
+
   return {
-    category: CATEGORY_OPTIONS.some((o) => o.id === form.category) ? form.category : 'top',
-    subcategory: (form.subcategory || '').trim() || 'Genel Parça',
-    primary_color: (form.primary_color || '').trim() || 'Standart',
-    color_hex: HEX_REGEX.test(form.color_hex || '') ? form.color_hex : '#9CA3AF',
+    category: CATEGORY_OPTIONS.some((o) => o.id === form?.category) ? form.category : 'top',
+    subcategory: (form?.subcategory || '').trim() || 'Genel Parça',
+    primary_color: (form?.primary_color || '').trim() || 'Standart',
+    color_hex: HEX_REGEX.test(form?.color_hex || '') ? form.color_hex : '#9CA3AF',
     secondary_color: secColor || null,
     secondary_color_hex: secColor && secHex ? secHex : null,
-    pattern: PATTERN_OPTIONS.some((o) => o.id === form.pattern) ? form.pattern : 'solid',
-    season: SEASON_OPTIONS.some((o) => o.id === form.season) ? form.season : 'all_season',
-    style: STYLE_OPTIONS.some((o) => o.id === form.style) ? form.style : 'casual',
+    pattern: PATTERN_OPTIONS.some((o) => o.id === form?.pattern) ? form.pattern : 'solid',
+    seasons,
+    styles,
+    season: legacySeason(seasons),
+    style: legacyStyle(styles),
   };
 };
 

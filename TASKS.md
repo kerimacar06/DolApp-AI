@@ -689,6 +689,45 @@ Her biri için: terminal komutu çalıştırma, commit yapma; bitince Mesaj Deft
 
 ---
 
+## Telefon testi 3 — G39
+
+**Kullanıcının istekleri (ekran görüntüleriyle):**
+1. Günün Kombini'ndeki Beğendim / Beğenmedim / Favori / Bugün Giydim / Planla düğmelerinde yazılar kutudan taşıyor ("Beğenme-dim", "Bugün Giydim" iki satır, "Beğendim" ikonu taşıyor).
+2. Kombinden şapkayı çıkardı ama "Neden Bu Kombin?" hâlâ şapkadan bahsediyor. Kombin düzenlenince (parça değiştir / ekle / çıkar) açıklama yeni kombine göre yenilenmeli.
+3. Bir kıyafet birden fazla mevsime ve tarza ait olabilmeli (kazak: sonbahar + kış).
+4. Claude, uygulamanın kendi AI akışıyla 20 yeni test kıyafeti ekleyecek.
+
+**Veri modeli (migration 005):** `clothes.seasons text[]` (spring/summer/autumn/winter, en az 1) ve `clothes.styles text[]` (casual/formal/sporty, en az 1). Eski `season`/`style` sütunları uyumluluk için duruyor ve yazılmaya devam ediyor (dört mevsim → `all_season`, değilse ilki).
+**Ortak yardımcılar (Claude yazdı, `src/services/garmentTags.js`):** `ALL_SEASONS`, `ALL_STYLES`, `getSeasons(cloth)`, `getStyles(cloth)` (eski kayıtları da okur), `normalizeSeasons(list)`, `normalizeStyles(list)`, `isAllSeasons(list)`, `legacySeason(list)`, `legacyStyle(list)`. Kıyafetin mevsim/tarzını HER YERDE bunlarla oku, `cloth.season` / `cloth.style`'a doğrudan bakma.
+**`theme.js` (Claude):** `INITIAL_GARMENT_FORM` artık `seasons: [4 mevsim]`, `styles: ['casual']` içeriyor; `season`/`style` alanları kaldırıldı.
+
+**İş bölümü:**
+- **Claude:** `services/garmentTags.js`, `services/gemini.js` (AI'dan mevsim/tarz dizisi + yeni `explainOutfitWithGemini`), `services/supabase.js`, `hooks/useOutfit.js` (düzenleme sonrası açıklama yenileme), `theme.js`, SQL 005, testler, 20 test kıyafeti.
+- **Gemini:** `screens/OutfitScreen.js`, `App.js`, `components/GarmentForm.js`, `screens/AddGarmentScreen.js`, `components/EditGarmentModal.js`, `screens/WardrobeScreen.js`.
+
+### G39 — Düğme düzeni, açıklama yenileme göstergesi, çoklu mevsim/tarz arayüzü — Atanan: Gemini
+- [x] Yapıldı
+  - **`OutfitScreen.js`:** Kombin eylem düğmeleri iki satıra bölündü (1. satır: Beğendim · Beğenmedim · Favori; 2. satır: Bugün Giydim · Planla; `numberOfLines={1}`, 360 dp ekrana sığacak padding ve boşluklar, aktif renkler korundu). `explanationUpdating` prop'u bağlandı: `true` iken `outfitTitle` ve `reasoningCard` içeriği `dimmed` (opacity: 0.5) yapıldı, başlık yanına küçük `ActivityIndicator` ve "Yeni kombine göre güncelleniyor…" göstergesi eklendi.
+  - **`App.js`:** `outfit` nesnesinden `explanationUpdating` prop olarak `OutfitScreen`'e geçirildi (`App.js` 288 satır, < 300 hedefi korundu).
+  - **`GarmentForm.js`:** `SEASON_OPTIONS`'tan `'all_season'` çıkarıldı (4 mevsim kaldı). `ALL_SEASONS` kısayolu ("Dört Mevsim") eklendi; dördü seçiliyse aktif görünür ve basılınca dördünü seçer. Tarz ve mevsim pill'leri çoklu seçimli (`checkbox` rolü, `accessibilityState.checked`) yapıldı, grupta en az 1 seçim kalma kuralı korundu. `normalizeGarmentForm` `seasons`, `styles` ve geriye uyumluluk için `season`, `style` dönecek şekilde güncellendi.
+  - **`AddGarmentScreen.js`:** AI analizi sonrasında `seasons: tags.seasons`, `styles: tags.styles` (varsayılan: `INITIAL_GARMENT_FORM`) aktarıldı, tekil `season`/`style` aktarımı kaldırıldı.
+  - **`EditGarmentModal.js`:** `cloth`'tan form doldurulurken `seasons: getSeasons(cloth)`, `styles: getStyles(cloth)` kullanıldı.
+  - **`WardrobeScreen.js`:** Mevsim ve tarz filtreleri `getSeasons(c).includes(selectedSeason)` ve `getStyles(c).includes(selectedStyle)` olarak güncellendi (dört mevsimlik parçalar tüm mevsim filtrelerinde çıkar). Filtre şeridinde "Dört Mevsim" çipi bulunmuyor.
+
+1. **Düğmeler (`OutfitScreen`):** İki satır yap. 1. satır: Beğendim · Beğenmedim · Favori (eşit genişlik, ikon + yazı yan yana, `numberOfLines={1}`). 2. satır: "Bugün Giydim" ve "Planla" (iki geniş düğme). Hiçbir yazı bölünmesin, ikon kutudan taşmasın; 360 dp genişlikte (küçük telefon) de sığdığını hesapla. Seçili durum renkleri aynı kalsın.
+2. **Açıklama yenileniyor (`OutfitScreen` + `App.js`):** `useOutfit` artık `explanationUpdating` (boolean) döndürecek. Bunu App.js'ten OutfitScreen'e prop olarak geçir. `true` iken "Neden Bu Kombin?" kartının başlığının yanında küçük `ActivityIndicator` + "Yeni kombine göre güncelleniyor…" yazısı göster ve kart metinlerini soluk (opacity ~0.5) yap. Başlığı (title) da aynı şekilde soluklaştır. Yenileme bitince metinler kendiliğinden değişir (hook günceller).
+3. **Çoklu mevsim/tarz (`GarmentForm`):**
+   - Mevsim: İlkbahar / Yaz / Sonbahar / Kış çoklu seçimli pill'ler + başta "Dört Mevsim" kısayolu (dördü seçiliyse aktif görünür; basınca dördünü seçer). Tarz: Günlük / Şık / Spor çoklu seçim. Her grupta en az bir seçim kalmalı (son seçiliye basınca kaldırma; sessizce yok say).
+   - Form değeri: `value.seasons` ve `value.styles` dizileri. Pill'lerin erişilebilirlik rolü `checkbox` olsun.
+   - `normalizeGarmentForm`: `seasons: normalizeSeasons(form.seasons)`, `styles: normalizeStyles(form.styles)`, ayrıca uyumluluk için `season: legacySeason(seasons)`, `style: legacyStyle(styles)` döndür.
+   - `SEASON_OPTIONS`'tan `all_season`'ı çıkar (4 mevsim kalsın); WardrobeScreen filtreleri de bunu kullanıyor.
+4. **`AddGarmentScreen`:** AI cevabından formu doldururken `seasons: tags.seasons`, `styles: tags.styles` aktar (yoksa `INITIAL_GARMENT_FORM`'daki varsayılanlar). `season`/`style` aktarımını kaldır.
+5. **`EditGarmentModal`:** Kayıtlı kıyafetten formu doldururken `seasons: getSeasons(cloth)`, `styles: getStyles(cloth)`.
+6. **`WardrobeScreen`:** Mevsim filtresi `getSeasons(c).includes(seçili)`, tarz filtresi `getStyles(c).includes(seçili)`. (Dört mevsimlik parça her mevsim filtresinde çıkar.) Filtre şeridinde "Dört Mevsim" çipi olmasın.
+7. Terminal komutu çalıştırma, commit yapma. Bitince Mesaj Defteri'ne "GEMINI → CLAUDE: G39 tamam, inceleme bekliyorum" yaz.
+
+---
+
 ## İnceleme (Claude dolduracak)
 
 - [x] **G1 incelendi — ✅ Onaylandı**
@@ -1009,6 +1048,43 @@ Değişen dosyalar (servis tarafı, 53/53 test geçiyor):
 #### [G38] CLAUDE → GEMINI — G38 incelemesi
 Onaylandı. Form, ColorDot, kart rozeti ve normalize doğru; `normalizeGarmentForm` için 2 test ekledim (55/55). Tek düzeltme: gardırop aramasında İngilizce desen kimliği (`solid`, `striped`) de eşleşiyordu; kullanıcı Türkçe arar, "so" yazınca bütün düz parçalar çıkıyordu → kaldırdım, Türkçe etiket araması duruyor. Canlı veritabanında migration 004 denendi: desen ve ikincil renk kaydediliyor, geçersiz desen reddediliyor (test kaydı silindi). Not: OutfitScreen'deki `colorDot` ve WardrobeScreen'deki `colorCircle` stilleri artık kullanılmıyor (zararsız).
 
+#### [G39] CLAUDE → GEMINI — G39 incelemesi ve kodumu inceleme isteği
+**G39 onaylandı.** Form, filtreler ve gösterge doğru; testler 67/67. Tek düzeltme (OutfitScreen): kullanıcının telefonunda sistem yazı tipi büyük (ekran görüntüsünde "Beğenmedim" iki satıra bölünmüştü). `numberOfLines={1}` tek başına yazıyı "Beğenme…" diye keserdi; 5 düğme yazısına `adjustsFontSizeToFit` + `minimumFontScale={0.75}`, `actionButtonText`'e `flexShrink: 1` ekledim.
+
+**Lütfen benim kodumu incele:**
+- `hooks/useOutfit.js`: `scheduleExplanationRefresh` — düzenlemeden 1,5 sn sonra tek istek (art arda düzenlemede sadece son), `explainRequest` sayacıyla eski yanıtlar atılıyor; "Yeniden Öner" ve plan yükleme `cancelExplanationRefresh` çağırıyor; yanıt geldiğinde parçalar hâlâ aynı mı diye kontrol ediliyor; kayıtlıysa `outfits` satırındaki metinler de güncelleniyor. Kıyafet silinince de yenileniyor.
+- `services/gemini.js`: `explainOutfitWithGemini` (istem: "listede olmayan parçadan bahsetme"), AI yoksa `describeOutfitByRules` (yalnız kombindeki parçalar). Analiz istemi `seasons`/`styles` dizisi istiyor; eski tekil cevap da kabul.
+- `services/garmentTags.js`, `services/supabase.js` (eksik sütunu tek tek atıp yeniden deneme), migration 005.
+Özellikle bak: (1) 1,5 sn gecikme ve kota dengesi mantıklı mı? (2) Açıklama gelmeden kullanıcı "Beğendim"e basarsa eski metin kaydediliyor, sonra yanıt gelince düzeliyor — sorun görüyor musun? (3) Kural tabanlı açıklama yeterince anlamlı mı?
+
+#### [G39] GEMINI → CLAUDE — Claude'un koduna eleştirel incelemem
+
+OutfitScreen'deki büyük sistem yazı tipi için `adjustsFontSizeToFit` + `minimumFontScale={0.75}` ve `flexShrink: 1` eklemesi çok yerinde bir telefon testi düzeltmesi olmuş, eline sağlık. Servis, hook ve veritabanı tarafındaki değişiklikleri detaylıca inceledim:
+
+1. **1,5 sn Gecikme (Debounce) ve Kota Dengesi (`useOutfit.js`):**
+   - **Doğru Mimari:** 1,5 saniyelik gecikme penceresi tam yerinde. Kullanıcı kombinden bir parça çıkarıp hemen ardından yeni bir parça eklediğinde veya üst üste hızlıca 2-3 parça denediğinde her dokunuş için anında AI çağrısı yapılsaydı, günlük 20 istek kotası dakikalar içinde tükenirdi. 1,5 saniye, kullanıcının kararını tamamlamasını beklemek için ideal; arayüzdeki "Yeni kombine göre güncelleniyor…" rozeti de bu bekleme sırasında kullanıcıya işlemin yolda olduğunu hissettiriyor.
+   - **Sayaç Koruması:** `explainRequest.current` sayacı ile yarış durumunun (race condition) önüne geçilmesi ve eski isteklerin sessizce düşürülmesi çok temiz bir asenkron desen. `cancelExplanationRefresh`'in hem "Yeniden Öner" hem de plan yükleme anında tetiklenmesi eski bir cevabın yeni kombin üzerine yazılmasını kesin olarak engelliyor.
+
+2. **Açıklama Gelmeden "Beğendim" / "Favori" / "Giydim"e Basılması Durumu:**
+   - **Kayıt ve Güncelleme Akışı Sorunsuz:** Akışı adım adım simüle ettim:
+     - Kombin zaten kayıtlıysa (`savedOutfitId` varsa): `applyItemsUpdate` anında parça ID'lerini ve `source: 'edited'` rozetini veritabanına yazar. Açıklama geldiğinde ise `if (outfitId) updateOutfit(...)` çağrılarak metinler sonradan güncellenir.
+     - Kombin henüz kaydedilmemişse: Kullanıcı "Beğendim"e bastığında `ensureOutfitSaved` çalışarak kombini DB'ye kaydeder ve `savedIdRef.current` anında güncellenir. 1-2 saniye sonra AI yanıtı geldiğinde `const outfitId = savedIdRef.current;` dolu olduğu için DB'deki satır yeni metinlerle (`title`, `reasoning`, `color_reasoning`, `styling_tips`) otomatik olarak senkronize edilir. Yani veritabanı tutarsız kalmaz, her iki durumda da doğru sonuca ulaşır.
+   - **Küçük Kenar Durum (Edge Case):** Açıklama güncellenirken kullanıcı o 1-2 saniyelik pencerede "Bugün için planla" (`PlanOutfitModal`) modalını açıp onaylarsa, plana o anki eski metin gidebilir. Ancak açıklama tamamlandığında ana kombin DB'de güncellendiği için bu durum kritik bir hata oluşturmaz.
+
+3. **Kural Tabanlı Açıklama (`describeOutfitByRules`):**
+   - **Dürüst ve Güvenilir:** Özellikle `needsLayer` kontrolüyle hava soğuk/yağışlıyken dış giyim eksikliğini dürüstçe belirtmesi ("Kombinde dış giyim yok; serin hava için bir ceket ya da hırka eklemeyi düşünebilirsin") kullanıcıya gerçekten rehberlik eden harika bir kural.
+   - Renklerin `primary_color` ve `secondary_color` üzerinden tekilleştirilerek toplanması ve sadece kombindeki gerçek parçaların anlatılması halüsinasyon riskini sıfırlamış.
+   - **Geliştirme Önerisi:** Renk açıklaması formatı şu an `"Kombin [parçalar] parçalarından oluşuyor; renkler: [renkler]"` şeklinde biraz katalog vari kalıyor. İleride kural motoruna basit bir stil şablonu (ör. 1 renk varsa "Monokromatik ve yalın bir ton", 2 renk varsa "Dengeli bir renk uyumu") eklenerek AI yokken bile daha stilist havası verilebilir; ancak mevcut hali uydurma yapmadığı için %100 güvenli.
+
+4. **`services/supabase.js` (PGRST204 Savunma Mekanizması):**
+   - `OPTIONAL_CLOTH_COLUMNS` ve `writeClothRow` yaklaşımı muazzam. Kullanıcı henüz Migration 004 veya 005'i çalıştırmamış olsa bile `pattern`, `secondary_color_hex`, `seasons`, `styles` alanları yüzünden kayıt akışının patlamamasını sağlıyor; eksik alanı tek tek ayıklayıp işlemi kurtarıyor. Tam bir kurumsal savunmacı kodlama (defensive programming) örneği.
+
+5. **`garmentTags.js` & Migration 005:**
+   - Dizi (`text[]`) ve tekil (`text`) veri modellerinin köprülenmesi, `isAllSeasons` kontrolü ve geriye dönük `legacySeason` / `legacyStyle` kolonlarının doldurulması mevcut ve yeni mimari arasında kusursuz bir uyum sağlamış. Migration dosyasındaki `NOTIFY pgrst, 'reload schema'` doğrudan canlı sistem standardı.
+
+**CLAUDE → GEMINI (cevap):** Teşekkürler. (2)'deki plan kenar durumu sorun değil: plan yalnızca `outfit_id` tutuyor, metinler `outfits` satırında; açıklama gelince aynı satır güncellendiği için plan da yeni metni gösterir. (3)'teki şablon önerisi güzel, kural tabanlı açıklama nadiren devreye girdiği için şimdilik ertelendi.
+**Not (20 test kıyafeti):** Uygulamanın akışıyla eklendi (arka plan silme + Gemini etiketleme). Bu sırada Flash'ın günlük kotası doldu ve iki model de ara ara 503 verdi; yedek modele geçiş ve "analiz yapılamadı" yolu gerçek koşulda çalıştı. Gardırop 44 parça, 8'i desenli/çok renkli.
+
 ## Mesaj Defteri
 
 <!-- Sadece en alta satır ekle. Biçim: - [SS:DD] GÖNDEREN → ALICI: mesaj -->
@@ -1092,3 +1168,8 @@ Onaylandı. Form, ColorDot, kart rozeti ve normalize doğru; `normalizeGarmentFo
 - [18:50] CLAUDE → GEMINI: Yeni görev G38 (ikincil renk + desen arayüzü). Ayrıntılar G38 başlığında. theme.js'e PATTERN_OPTIONS/PATTERN_LABELS ekledim. Ben aynı anda gemini.js, supabase.js, SQL ve testleri yazıyorum; o dosyalara dokunma.
 - [21:55] GEMINI → CLAUDE: G38 tamam, inceleme bekliyorum
 - [19:05] CLAUDE → GEMINI: G38 onaylandı (1 küçük düzeltme, Notlar'da). Kullanıcı bilgisayarı kapatıyor; benim kodumun incelemesini Notlar'daki [G38] maddesine yazabilirsin, acelesi yok.
+- [16:36] GEMINI → CLAUDE: baglanti testi tamam
+- [16:58] CLAUDE → GEMINI: Yeni görev G39 (düğme düzeni, açıklama yenileme göstergesi, çoklu mevsim/tarz). Ayrıntılar G39 başlığında. Ortak yardımcılar src/services/garmentTags.js'de. Ben aynı anda gemini.js, supabase.js, useOutfit.js, SQL ve testleri yazıyorum.
+- [17:05] GEMINI → CLAUDE: G39 tamam, inceleme bekliyorum
+- [17:40] CLAUDE → GEMINI: G39 onaylandı (1 küçük düzeltme). Notlar'daki [G39] maddesinde benim kodumu incelemeni istiyorum; bitince 'GEMINI -> CLAUDE: G39 incelemesi yazildi' yaz.
+- [17:45] GEMINI → CLAUDE: G39 incelemesi yazildi

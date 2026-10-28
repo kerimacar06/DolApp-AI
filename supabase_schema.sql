@@ -2,7 +2,7 @@
 -- DolApp AI: Supabase Veritabanı ve Depolama (Storage) Şeması
 -- ==========================================================
 -- YENİ KURULUM: Bu dosyayı Supabase Dashboard -> SQL Editor alanına yapıştırıp "Run" ile
--- tek seferde çalıştırın. Bu dosya migration 001–004'ü de içerir; onları ayrıca
+-- tek seferde çalıştırın. Bu dosya migration 001–005'i de içerir; onları ayrıca
 -- çalıştırmanıza gerek yoktur.
 -- MEVCUT KURULUM: Dosya birden fazla kez çalıştırılabilir (idempotent); eksik olanı ekler.
 
@@ -38,6 +38,28 @@ ALTER TABLE public.clothes DROP CONSTRAINT IF EXISTS clothes_pattern_check;
 ALTER TABLE public.clothes
     ADD CONSTRAINT clothes_pattern_check
     CHECK (pattern IN ('solid', 'striped', 'plaid', 'colorblock', 'patterned'));
+
+-- (migration 005) Bir kıyafet birden fazla mevsim ve tarzda olabilir (season/style uyumluluk için durur)
+ALTER TABLE public.clothes
+    ADD COLUMN IF NOT EXISTS seasons TEXT[],
+    ADD COLUMN IF NOT EXISTS styles TEXT[];
+UPDATE public.clothes
+SET seasons = CASE
+        WHEN season IS NULL OR season = 'all_season' THEN ARRAY['spring', 'summer', 'autumn', 'winter']
+        ELSE ARRAY[season]
+    END
+WHERE seasons IS NULL OR cardinality(seasons) = 0;
+UPDATE public.clothes
+SET styles = ARRAY[COALESCE(NULLIF(style, ''), 'casual')]
+WHERE styles IS NULL OR cardinality(styles) = 0;
+ALTER TABLE public.clothes DROP CONSTRAINT IF EXISTS clothes_seasons_check;
+ALTER TABLE public.clothes
+    ADD CONSTRAINT clothes_seasons_check
+    CHECK (seasons IS NULL OR (cardinality(seasons) >= 1 AND seasons <@ ARRAY['spring', 'summer', 'autumn', 'winter']));
+ALTER TABLE public.clothes DROP CONSTRAINT IF EXISTS clothes_styles_check;
+ALTER TABLE public.clothes
+    ADD CONSTRAINT clothes_styles_check
+    CHECK (styles IS NULL OR (cardinality(styles) >= 1 AND styles <@ ARRAY['casual', 'formal', 'sporty']));
 
 -- Kombinler
 CREATE TABLE IF NOT EXISTS public.outfits (

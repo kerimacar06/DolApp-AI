@@ -15,6 +15,7 @@ import { X, Check } from 'lucide-react-native';
 import GarmentForm, { normalizeGarmentForm } from './GarmentForm';
 import { updateCloth } from '../services/supabase';
 import { INITIAL_GARMENT_FORM } from '../theme';
+import { getSeasons, getStyles } from '../services/garmentTags';
 
 export default function EditGarmentModal({
   visible,
@@ -35,8 +36,8 @@ export default function EditGarmentModal({
         secondary_color: cloth.secondary_color || '',
         secondary_color_hex: cloth.secondary_color_hex || '',
         pattern: cloth.pattern || 'solid',
-        season: cloth.season || 'all_season',
-        style: cloth.style || 'casual',
+        seasons: getSeasons(cloth),
+        styles: getStyles(cloth),
       });
     }
   }, [cloth, visible]);
