@@ -13,6 +13,10 @@ export function useItemPicker(recommendedOutfit, clothes = [], applyItemsUpdate)
     const hasOuterwear = recommendedOutfit.selectedItems.some((i) => i.category === 'outerwear');
     const hasShoes = recommendedOutfit.selectedItems.some((i) => i.category === 'shoes');
     const addable = [];
+    for (const id of ['top', 'bottom']) {
+      if (!recommendedOutfit.selectedItems.some((i) => i.category === id))
+        addable.push({ id, label: CATEGORY_LABELS[id] });
+    }
     if (!hasOuterwear) addable.push({ id: 'outerwear', label: 'Dış Giyim' });
     if (!hasShoes) addable.push({ id: 'shoes', label: 'Ayakkabı' });
     addable.push({ id: 'accessory', label: 'Aksesuar' });
@@ -80,20 +84,16 @@ export function useItemPicker(recommendedOutfit, clothes = [], applyItemsUpdate)
 
   const currentPickingCategory = currentPickingItem?.category;
   const activeCategory = pickerMode === 'swap' ? currentPickingCategory : pickerCategory;
-  const pickerCategoryTitle = activeCategory
-    ? CATEGORY_LABELS[activeCategory] || 'Kıyafet'
-    : 'Kıyafet';
+  const pickerCategoryTitle = activeCategory ? CATEGORY_LABELS[activeCategory] || 'Kıyafet' : 'Kıyafet';
 
   const currentOutfitItemIds = new Set(
-    recommendedOutfit?.selectedItems ? recommendedOutfit.selectedItems.map((i) => i.id) : []
+    recommendedOutfit?.selectedItems ? recommendedOutfit.selectedItems.map((i) => i.id) : [],
   );
 
   const otherOutfitItemIds = new Set(
     recommendedOutfit?.selectedItems
-      ? recommendedOutfit.selectedItems
-          .filter((_, i) => i !== pickerItemIndex)
-          .map((i) => i.id)
-      : []
+      ? recommendedOutfit.selectedItems.filter((_, i) => i !== pickerItemIndex).map((i) => i.id)
+      : [],
   );
 
   const categoryAvailableClothes = activeCategory

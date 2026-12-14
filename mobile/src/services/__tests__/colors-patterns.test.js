@@ -1,3 +1,4 @@
+jest.mock('@react-native-async-storage/async-storage',()=>require('@react-native-async-storage/async-storage/jest/async-storage-mock'));
 // Çok renkli ve desenli kıyafetler: AI etiketleri, kombin istemi ve veritabanına kayıt.
 
 const mockCalls = [];
@@ -168,7 +169,7 @@ describe('veritabanına kayıt: migration 004 çalıştırılmamışsa', () => {
 });
 
 describe('form kaydı (normalizeGarmentForm)', () => {
-  const { normalizeGarmentForm } = require('../../components/GarmentForm');
+  const { normalizeGarmentForm } = require('../garmentFormData');
   const base = { category: 'top', subcategory: 'Gömlek', primary_color: 'Lacivert', color_hex: '#1E3A8A', season: 'spring', style: 'casual' };
 
   test('ikincil renk ve desen kayda geçer', () => {

@@ -1,8 +1,12 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useInitialLoad } from '../hooks/useInitialLoad';
+import { demoClothes } from '../demo';
 import { useState, useEffect } from 'react';
 import { Alert } from 'react-native';
-import { getClothesWithCache, deleteCloth } from '../services/supabase';
+import { isSupabaseConfigured, getClothesWithCache, deleteCloth } from '../services/supabase';
 
-export function useWardrobe(onClothDeleted) {
+const key = 'dolapp:localWardrobe:1';
+export function useWardrobe() {
   const [clothes, setClothes] = useState([]);
   const [loadingClothes, setLoadingClothes] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -12,10 +16,17 @@ export function useWardrobe(onClothDeleted) {
   const loadClothes = async (isPullToRefresh = false) => {
     if (isPullToRefresh) {
       setRefreshing(true);
-    } else {
-      setLoadingClothes(true);
     }
     try {
+      if (!isSupabaseConfigured()) {
+        if (isPullToRefresh) return;
+        const saved = await AsyncStorage.getItem(key);
+        const bundled = new Map(demoClothes.map((item) => [item.id, item.asset]));
+        setClothes(
+          saved ? JSON.parse(saved).map((c) => ({ ...c, asset: bundled.get(c.id) })) : demoClothes,
+        );
+        return;
+      }
       const res = await getClothesWithCache();
       setClothes(res.clothes || []);
       setIsOffline(Boolean(res.fromCache));
@@ -30,12 +41,10 @@ export function useWardrobe(onClothDeleted) {
 
   const replaceCloth = (updatedCloth) => {
     if (!updatedCloth || !updatedCloth.id) return;
-    setClothes((prev) =>
-      prev.map((c) => (c.id === updatedCloth.id ? { ...c, ...updatedCloth } : c))
-    );
+    setClothes((prev) => prev.map((c) => (c.id === updatedCloth.id ? { ...c, ...updatedCloth } : c)));
   };
 
-  const handleDeleteCloth = (item) => {
+  const handleDeleteCloth = (item, onClothDeleted) => {
     Alert.alert(
       'Kıyafeti Sil',
       `"${item.subcategory || item.category}" gardırobunuzdan silinsin mi? Bu parçayı içeren kayıtlı kombinlerden de çıkarılacak.`,
@@ -56,13 +65,18 @@ export function useWardrobe(onClothDeleted) {
             }
           },
         },
-      ]
+      ],
     );
   };
 
+  useInitialLoad(loadClothes);
   useEffect(() => {
-    loadClothes();
-  }, []);
+    if (isSupabaseConfigured() || loadingClothes) return;
+    AsyncStorage.setItem(
+      key,
+      JSON.stringify(clothes, (k, v) => (k === 'asset' ? undefined : v)),
+    ).catch(() => Alert.alert('Gardırop kaydedilemedi'));
+  }, [clothes, loadingClothes]);
 
   return {
     clothes,

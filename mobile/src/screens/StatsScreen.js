@@ -1,6 +1,16 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { StyleSheet, Text, View, ScrollView, Image, ActivityIndicator, RefreshControl } from 'react-native';
-import { getWearHistory } from '../services/supabase';
+import { useInitialLoad } from '../hooks/useInitialLoad';
+import { garmentImage } from '../demo';
+import React, { useState, useCallback } from 'react';
+import {
+  StyleSheet,
+  Text,
+  View,
+  ScrollView,
+  Image,
+  ActivityIndicator,
+  RefreshControl,
+} from 'react-native';
+import { getWearHistory, todayLocal } from '../services/supabase';
 import { computeWardrobeStats } from '../services/stats';
 import { CATEGORY_LABELS } from '../theme';
 
@@ -14,16 +24,14 @@ export default function StatsScreen({ clothes = [] }) {
 
   const load = useCallback(async () => {
     try {
-      setError(null);
       setWears(await getWearHistory(1000));
-    } catch (err) {
+      setError(null);
+    } catch {
       setError('Giyim geçmişi alınamadı. İnterneti kontrol edip aşağı çekerek yenile.');
     }
   }, []);
 
-  useEffect(() => {
-    load().finally(() => setLoading(false));
-  }, [load]);
+  useInitialLoad(() => load().finally(() => setLoading(false)));
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -34,7 +42,7 @@ export default function StatsScreen({ clothes = [] }) {
   if (loading) {
     return (
       <View style={styles.center}>
-        <ActivityIndicator size="large" color="#4F46E5" />
+        <ActivityIndicator size="large" color="#221C26" />
       </View>
     );
   }
@@ -55,11 +63,34 @@ export default function StatsScreen({ clothes = [] }) {
         <Tile value={`%${Math.round(s.notWorn30Ratio * 100)}`} label="30 gündür giyilmeyen" />
       </View>
 
+      {wears.some((w) => w.worn_on === todayLocal()) && (
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>Bugün giydiklerin</Text>
+          {wears
+            .filter((w) => w.worn_on === todayLocal())
+            .map((w) => (
+              <View key={w.id} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, paddingTop: 6 }}>
+                {(w.outfits?.item_ids || [])
+                  .map((id) => clothes.find((c) => c.id === id))
+                  .filter(Boolean)
+                  .map((c) => (
+                    <Image
+                      key={c.id}
+                      source={garmentImage(c)}
+                      accessibilityLabel={c.subcategory}
+                      resizeMode="contain"
+                      style={{ width: 44, height: 50 }}
+                    />
+                  ))}
+              </View>
+            ))}
+        </View>
+      )}
       {s.totalWearDays === 0 ? (
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Henüz veri yok</Text>
           <Text style={styles.muted}>
-            Günün kombininde "Bugün Giydim"e bastıkça burada en çok giydiğin parçalar ve renkler görünecek.
+            “Bugün giydim” dediğinde en sık kullandığın parçaları burada görebilirsin.
           </Text>
         </View>
       ) : (
@@ -68,8 +99,10 @@ export default function StatsScreen({ clothes = [] }) {
             <Text style={styles.cardTitle}>En çok giydiklerin</Text>
             {s.mostWorn.map(({ cloth, count }) => (
               <View key={cloth.id} style={styles.itemRow}>
-                <Image source={{ uri: cloth.thumb_url || cloth.image_url }} style={styles.thumb} resizeMode="contain" />
-                <Text style={styles.itemName} numberOfLines={1}>{cloth.subcategory || CATEGORY_LABELS[cloth.category]}</Text>
+                <Image source={garmentImage(cloth)} style={styles.thumb} resizeMode="contain" />
+                <Text style={styles.itemName} numberOfLines={1}>
+                  {cloth.subcategory || CATEGORY_LABELS[cloth.category]}
+                </Text>
                 <Text style={styles.itemCount}>{count} kez</Text>
               </View>
             ))}
@@ -90,7 +123,7 @@ export default function StatsScreen({ clothes = [] }) {
           <Text style={styles.muted}>Son 30 günde eklenenler sayılmaz.</Text>
           <View style={styles.thumbGrid}>
             {s.notWorn30.slice(0, 12).map((c) => (
-              <Image key={c.id} source={{ uri: c.thumb_url || c.image_url }} style={styles.gridThumb} resizeMode="contain" />
+              <Image key={c.id} source={garmentImage(c)} style={styles.gridThumb} resizeMode="contain" />
             ))}
           </View>
         </View>
@@ -122,41 +155,62 @@ const Tile = ({ value, label }) => (
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   content: { padding: 16, paddingBottom: 32 },
-  error: { color: '#B45309', backgroundColor: '#FEF3C7', padding: 10, borderRadius: 8, marginBottom: 12, fontSize: 13 },
+  error: {
+    color: '#B45309',
+    backgroundColor: '#FEF3C7',
+    padding: 10,
+    borderRadius: 14,
+    marginBottom: 12,
+    fontSize: 13,
+  },
   tileRow: { flexDirection: 'row', marginBottom: 12 },
   tile: {
     flex: 1,
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#ECE8ED',
     paddingVertical: 14,
     paddingHorizontal: 8,
     marginHorizontal: 4,
     alignItems: 'center',
   },
-  tileValue: { fontSize: 22, fontWeight: '800', color: '#4F46E5' },
-  tileLabel: { fontSize: 11, color: '#64748B', marginTop: 4, textAlign: 'center' },
+  tileValue: { fontSize: 22, fontWeight: '800', color: '#221C26' },
+  tileLabel: { fontSize: 11, color: '#68606B', marginTop: 4, textAlign: 'center' },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#ECE8ED',
     padding: 16,
     marginBottom: 12,
   },
-  cardTitle: { fontSize: 15, fontWeight: '700', color: '#0F172A', marginBottom: 10 },
-  muted: { fontSize: 13, color: '#64748B', lineHeight: 18 },
-  bigText: { fontSize: 20, fontWeight: '700', color: '#0F172A' },
+  cardTitle: { fontSize: 15, fontWeight: '700', color: '#111012', marginBottom: 10 },
+  muted: { fontSize: 13, color: '#68606B', lineHeight: 18 },
+  bigText: { fontSize: 20, fontWeight: '700', color: '#111012' },
   itemRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
-  thumb: { width: 44, height: 44, borderRadius: 8, backgroundColor: '#F8FAFC', marginRight: 10 },
-  itemName: { flex: 1, fontSize: 14, color: '#0F172A' },
-  itemCount: { fontSize: 13, fontWeight: '700', color: '#4F46E5' },
+  thumb: { width: 44, height: 44, borderRadius: 14, backgroundColor: '#F1F0F1', marginRight: 10 },
+  itemName: { flex: 1, fontSize: 14, color: '#111012' },
+  itemCount: { fontSize: 13, fontWeight: '700', color: '#221C26' },
   thumbGrid: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 10 },
-  gridThumb: { width: 56, height: 56, borderRadius: 8, backgroundColor: '#F8FAFC', marginRight: 8, marginBottom: 8 },
+  gridThumb: {
+    width: 56,
+    height: 56,
+    borderRadius: 14,
+    backgroundColor: '#F1F0F1',
+    marginRight: 8,
+    marginBottom: 8,
+  },
   barRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
-  barLabel: { width: 84, fontSize: 13, color: '#334155' },
-  barTrack: { flex: 1, height: 10, backgroundColor: '#EEF2FF', borderRadius: 5, overflow: 'hidden', marginHorizontal: 8 },
-  barFill: { height: 10, backgroundColor: '#4F46E5', borderRadius: 5 },
-  barValue: { width: 24, fontSize: 13, color: '#334155', textAlign: 'right' },
+  barLabel: { width: 84, fontSize: 13, color: '#373039' },
+  barTrack: {
+    flex: 1,
+    height: 10,
+    backgroundColor: '#F9E9FD',
+    borderRadius: 5,
+    overflow: 'hidden',
+    marginHorizontal: 8,
+  },
+  barFill: { height: 10, backgroundColor: '#221C26', borderRadius: 5 },
+  barValue: { width: 24, fontSize: 13, color: '#373039', textAlign: 'right' },
 });

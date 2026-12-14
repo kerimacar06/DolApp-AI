@@ -1,3 +1,4 @@
+import { selectItems, warmEnough } from './match';
 import * as FileSystem from 'expo-file-system/legacy';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { PATTERN_OPTIONS } from '../theme';
@@ -193,7 +194,7 @@ const summarizeItems = (items) =>
     styles: getStyles(item),
   }));
 
-export const recommendOutfitWithGemini = async (wardrobeItems, weatherData, preferences = null) => {
+export const recommendOutfitWithGemini = async (wardrobeItems, weatherData, preferences = null, previous = []) => {
   if (!wardrobeItems || wardrobeItems.length === 0) {
     return null;
   }
@@ -201,7 +202,7 @@ export const recommendOutfitWithGemini = async (wardrobeItems, weatherData, pref
   // Eğer Gemini API anahtarı yoksa kural tabanlı yerel eşleme yap
   if (!isGeminiConfigured()) {
     console.warn('Gemini API anahtarı yok, kural tabanlı kombin motoru çalışıyor.');
-    return generateRuleBasedOutfit(wardrobeItems, weatherData);
+    return generateRuleBasedOutfit(wardrobeItems, weatherData, previous);
   }
 
   try {
@@ -263,6 +264,8 @@ Görevin, kullanıcının gardırobundaki mevcut kıyafetlerden BUGÜNKÜ HAVA D
 
 ${weatherSection}${preferencesSection}
 
+Hissedilen ya da gerçek sıcaklık 15°C altında ise mevcutsa kazak, uzun pantolon ve mont seç.
+${previous?.length ? 'Önceki seçimden farklı bir kombin öner: '+JSON.stringify(previous.map(i=>i.id)) : ''}
 KULLANICININ GARDIROBU (Mevcut Parçalar):
 ${JSON.stringify(itemsSummary, null, 2)}
 
@@ -293,7 +296,7 @@ Lütfen SADECE aşağıdaki JSON formatında yanıt ver (başka metin ekleme):
 
     // AI çıktısını ve seçilen parçaları doğrula
     if (!parsed || !Array.isArray(parsed.selected_item_ids)) {
-      return generateRuleBasedOutfit(wardrobeItems, weatherData);
+      return generateRuleBasedOutfit(wardrobeItems, weatherData, previous);
     }
 
     // Seçilen kıyafetleri gardıropla eşleştir ve kategori sınırlarını uygula:
@@ -304,7 +307,7 @@ Lütfen SADECE aşağıdaki JSON formatında yanıt ver (başka metin ekleme):
 
     for (const id of parsed.selected_item_ids) {
       const item = wardrobeMap.get(id);
-      if (!item) continue;
+      if (!item || cappedItems.includes(item)) continue;
       const cat = item.category;
       const limit = cat === 'accessory' ? 2 : 1;
       if ((counts[cat] || 0) < limit) {
@@ -314,8 +317,8 @@ Lütfen SADECE aşağıdaki JSON formatında yanıt ver (başka metin ekleme):
     }
 
     // top veya bottom yoksa kural tabanlı yedeğe düş
-    if (counts.top < 1 || counts.bottom < 1) {
-      return generateRuleBasedOutfit(wardrobeItems, weatherData);
+    if (counts.top < 1 || counts.bottom < 1 || !warmEnough(wardrobeItems,cappedItems,weatherData)) {
+      return generateRuleBasedOutfit(wardrobeItems, weatherData, previous);
     }
 
     return {
@@ -328,46 +331,14 @@ Lütfen SADECE aşağıdaki JSON formatında yanıt ver (başka metin ekleme):
     };
   } catch (error) {
     console.warn('Gemini kombin önerisi hatası:', error.message || error);
-    return generateRuleBasedOutfit(wardrobeItems, weatherData);
+    return generateRuleBasedOutfit(wardrobeItems, weatherData, previous);
   }
 };
 
 // Fallback: Kural Tabanlı Kombin Seçici (Gemini olmadan da çalışan motor)
-const generateRuleBasedOutfit = (items, weather) => {
-  const tops = items.filter((i) => i.category === 'top');
-  const bottoms = items.filter((i) => i.category === 'bottom');
-  const outers = items.filter((i) => i.category === 'outerwear');
-  const shoes = items.filter((i) => i.category === 'shoes');
-  const accessories = items.filter((i) => i.category === 'accessory');
-
-  const selected = [];
-  if (tops.length > 0) selected.push(tops[0]);
-  if (bottoms.length > 0) selected.push(bottoms[0]);
-
-  if (weather) {
-    // Şu anki hava ya da günün geri kalanı (akşam yağmur/soğuma) dış giyim gerektiriyorsa
-    const isCold = weather.temperature < 18 || weather.precipitation > 0 || Boolean(weather.laterToday?.needsLayer);
-    if (isCold && outers.length > 0) {
-      selected.push(outers[0]);
-    }
-  } else {
-    // Hava durumu yoksa mevsime uygun katman olarak varsa dış giyim ekle
-    if (outers.length > 0) {
-      selected.push(outers[0]);
-    }
-  }
-
-  if (shoes.length > 0) {
-    selected.push(shoes[0]);
-  }
-
-  if (accessories.length > 0) {
-    selected.push(accessories[0]);
-  }
-
-  // Eğer hiç top/bottom bulunamadıysa var olan ilk 2-3 parçayı seç
-  const finalItems = selected.length > 0 ? selected : items.slice(0, 2);
-
+const generateRuleBasedOutfit = (items, weather, previous) => {
+  const finalItems=selectItems(items,weather,previous);
+  const colors=[...new Set(finalItems.map(c=>c.primary_color).filter(Boolean))];
   const title = weather
     ? `${weather.label} İçin Günün Kombini`
     : 'Günün Kombini';
@@ -383,7 +354,7 @@ const generateRuleBasedOutfit = (items, weather) => {
     source: 'rules',
     title,
     weather_reasoning: weatherReasoning,
-    color_reasoning: 'Gardırobunuzdaki parçalar dengeli renk tonlarıyla eşleştirildi.',
+    color_reasoning: colors.length ? 'Renk paleti · '+colors.join(', ') : 'Gardırobundaki parçalar eşleştirildi.',
     styling_tips: weather?.laterToday?.rain
       ? `${weather.laterToday.rain.start}'dan sonra yağış bekleniyor; yanına şemsiye almayı unutma.`
       : weather

@@ -13,6 +13,8 @@ import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import {
   Check,
+  Camera,
+  Images,
   Layers,
   Square,
   CheckCircle2,
@@ -22,11 +24,7 @@ import {
   RotateCcw,
 } from 'lucide-react-native';
 
-import {
-  addCloth,
-  uploadClothAssets,
-  isSupabaseConfigured,
-} from '../services/supabase';
+import { addCloth, uploadClothAssets, isSupabaseConfigured } from '../services/supabase';
 import { removeBackground } from '../services/removeBg';
 import { analyzeGarmentWithGemini } from '../services/gemini';
 import { PIPELINE_STEPS } from '../services/garmentPipeline';
@@ -64,9 +62,7 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
       return;
     }
 
-    const pickerFn = fromCamera
-      ? ImagePicker.launchCameraAsync
-      : ImagePicker.launchImageLibraryAsync;
+    const pickerFn = fromCamera ? ImagePicker.launchCameraAsync : ImagePicker.launchImageLibraryAsync;
 
     const result = await pickerFn({
       mediaTypes: ['images'],
@@ -112,7 +108,7 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
                 }
               },
             },
-          ]
+          ],
         );
       }
     } catch (err) {
@@ -162,8 +158,11 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
           styles: tags.styles || INITIAL_GARMENT_FORM.styles,
         });
       }
-    } catch (err) {
-      Alert.alert('Analiz Uyarısı', 'AI analizi sırasında sorun oluştu, bilgileri manuel girebilirsiniz.');
+    } catch {
+      Alert.alert(
+        'Analiz Uyarısı',
+        'AI analizi sırasında sorun oluştu, bilgileri manuel girebilirsiniz.',
+      );
     } finally {
       setIsProcessing(false);
       setProcessingStatus('');
@@ -202,10 +201,13 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
         }
       } else {
         // Supabase yoksa yerel state'e ekle
+        const permanentUri =
+          FileSystem.documentDirectory + 'garment-' + Date.now() + '.' + (isBgRemoved ? 'png' : 'jpg');
+        await FileSystem.copyAsync({ from: finalLocalUri, to: permanentUri });
         const mockItem = {
-          image_url: finalLocalUri,
-          thumb_url: finalLocalUri,
-          original_url: pickedImage,
+          image_url: permanentUri,
+          thumb_url: permanentUri,
+          original_url: permanentUri,
           ...normalized,
           id: String(Date.now()),
           created_at: new Date().toISOString(),
@@ -221,7 +223,7 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
       if (processedImage && processedImage.startsWith(FileSystem.cacheDirectory)) {
         try {
           await FileSystem.deleteAsync(processedImage, { idempotent: true });
-        } catch (delErr) {
+        } catch {
           // Sessizce atla
         }
       }
@@ -263,7 +265,7 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
             </TouchableOpacity>
           ) : (
             <TouchableOpacity style={styles.clearBatchBtn} onPress={clearBatch}>
-              <RotateCcw size={14} color="#64748B" />
+              <RotateCcw size={14} color="#68606B" />
               <Text style={styles.clearBatchBtnText}>Kapat</Text>
             </TouchableOpacity>
           )}
@@ -274,8 +276,13 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
           <View style={styles.batchSummaryCard}>
             <Text style={styles.batchSummaryTitle}>İşlem Tamamlandı</Text>
             <Text style={styles.batchSummaryDesc}>
-              {batchSummary.saved} kaydedildi · {batchSummary.needsReview} elle düzenlenmeli · {batchSummary.failed} başarısız
-              {cancelledCount > 0 ? ` · ${cancelledCount} durduruldu` : batchSummary.cancelled ? ' (Durduruldu)' : ''}
+              {batchSummary.saved} kaydedildi · {batchSummary.needsReview} elle düzenlenmeli ·{' '}
+              {batchSummary.failed} başarısız
+              {cancelledCount > 0
+                ? ` · ${cancelledCount} durduruldu`
+                : batchSummary.cancelled
+                  ? ' (Durduruldu)'
+                  : ''}
             </Text>
           </View>
         )}
@@ -284,9 +291,7 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
         <View style={styles.batchListContainer}>
           {batchItems.map((item, index) => {
             const isWorking =
-              item.step === 'background' ||
-              item.step === 'analyzing' ||
-              item.step === 'uploading';
+              item.step === 'background' || item.step === 'analyzing' || item.step === 'uploading';
 
             return (
               <View key={index} style={styles.batchItemCard}>
@@ -297,9 +302,7 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
                 />
 
                 <View style={styles.batchItemInfo}>
-                  <Text style={styles.batchItemStepText}>
-                    {PIPELINE_STEPS[item.step] || item.step}
-                  </Text>
+                  <Text style={styles.batchItemStepText}>{PIPELINE_STEPS[item.step] || item.step}</Text>
                   {item.step === 'failed' && (
                     <Text style={styles.batchErrorText} numberOfLines={2}>
                       {item.result?.error || 'Kayıt başarısız oldu.'}
@@ -328,7 +331,7 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
 
                   {isWorking && (
                     <View style={styles.statusBadgeWorking}>
-                      <ActivityIndicator size="small" color="#2563EB" />
+                      <ActivityIndicator size="small" color="#5B3169" />
                     </View>
                   )}
 
@@ -386,11 +389,6 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
 
   return (
     <ScrollView contentContainerStyle={styles.addScrollContent}>
-      <Text style={styles.formTitle}>Yeni Kıyafet Yükle</Text>
-      <Text style={styles.formSubtitle}>
-        Fotoğrafı çekin veya galeriden seçin; yapay zeka arka planı temizleyip otomatik etiketlesin.
-      </Text>
-
       {/* Fotoğraf Butonları */}
       <View style={styles.imagePickerRow}>
         <TouchableOpacity
@@ -398,31 +396,36 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
           onPress={() => pickImage(true)}
           disabled={isProcessing}
         >
-          <Text style={styles.pickerActionBtnText}>📷 Fotoğraf Çek</Text>
+          <Camera size={28} color="white" />
+          <Text style={styles.pickerActionBtnText}>Fotoğraf çek</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={[styles.pickerActionBtn, styles.pickerActionBtnAlt]}
           onPress={() => pickImage(false)}
           disabled={isProcessing}
         >
-          <Text style={[styles.pickerActionBtnText, { color: '#0F172A' }]}>🖼️ Galeriden Seç</Text>
+          <Images size={28} color="black" />
+          <Text style={[styles.pickerActionBtnText, { color: '#111012' }]}>Galeriden seç</Text>
         </TouchableOpacity>
       </View>
 
-      {/* Toplu Yükleme Butonu */}
-      <TouchableOpacity
-        style={styles.batchPickerBtn}
-        onPress={pickBatchImages}
-        disabled={isProcessing}
-      >
-        <Layers size={18} color="#4F46E5" />
-        <Text style={styles.batchPickerBtnText}>⚡ Toplu Fotoğraf Ekle (Maks. 10 adet)</Text>
-      </TouchableOpacity>
-
+      {isSupabaseConfigured() && (
+        <>
+          {/* Toplu Yükleme Butonu */}
+          <TouchableOpacity
+            style={styles.batchPickerBtn}
+            onPress={pickBatchImages}
+            disabled={isProcessing}
+          >
+            <Layers size={18} color="#221C26" />
+            <Text style={styles.batchPickerBtnText}>Toplu ekle · En fazla 10 fotoğraf</Text>
+          </TouchableOpacity>
+        </>
+      )}
       {/* İşleniyor İlerleme Göstergesi */}
       {isProcessing && (
         <View style={styles.processingBanner}>
-          <ActivityIndicator color="#4F46E5" />
+          <ActivityIndicator color="#221C26" />
           <Text style={styles.processingText}>{processingStatus}</Text>
         </View>
       )}
@@ -433,21 +436,23 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
           {isBgRemoved ? (
             <Text style={styles.previewLabel}>Temizlenmiş Önizleme (PNG):</Text>
           ) : (
-            <Text style={styles.previewWarningLabel}>Arka plan silinemedi — orijinal fotoğraf kullanılacak</Text>
+            <Text style={styles.previewWarningLabel}>
+              Arka plan silinemedi — orijinal fotoğraf kullanılacak
+            </Text>
           )}
           <View style={styles.previewImageWrapper}>
-            <Image source={{ uri: processedImage || pickedImage }} style={styles.previewImage} resizeMode="contain" />
+            <Image
+              source={{ uri: processedImage || pickedImage }}
+              style={styles.previewImage}
+              resizeMode="contain"
+            />
           </View>
         </View>
       )}
 
       {/* Ortak Kıyafet Formu */}
       <View style={styles.inputsSection}>
-        <GarmentForm
-          value={garmentForm}
-          onChange={setGarmentForm}
-          disabled={isProcessing}
-        />
+        <GarmentForm value={garmentForm} onChange={setGarmentForm} disabled={isProcessing} />
 
         <TouchableOpacity
           style={[styles.saveGarmentBtn, isProcessing && { opacity: 0.6 }]}
@@ -470,11 +475,11 @@ const styles = StyleSheet.create({
   formTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#111012',
   },
   formSubtitle: {
     fontSize: 13,
-    color: '#64748B',
+    color: '#68606B',
     marginTop: 4,
     marginBottom: 16,
   },
@@ -484,15 +489,16 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   pickerActionBtn: {
+    gap: 6,
     flex: 1,
-    backgroundColor: '#4F46E5',
-    paddingVertical: 12,
-    borderRadius: 12,
+    backgroundColor: '#111012',
+    paddingVertical: 15,
+    borderRadius: 20,
     alignItems: 'center',
     marginRight: 6,
   },
   pickerActionBtnAlt: {
-    backgroundColor: '#E2E8F0',
+    backgroundColor: '#EDB9FA',
     marginRight: 0,
     marginLeft: 6,
   },
@@ -505,16 +511,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#EEF2FF',
+    backgroundColor: '#F9E9FD',
     borderWidth: 1,
-    borderColor: '#C7D2FE',
+    borderColor: '#EAC0F1',
     paddingVertical: 12,
-    borderRadius: 12,
+    borderRadius: 20,
     marginBottom: 16,
     gap: 8,
   },
   batchPickerBtnText: {
-    color: '#4F46E5',
+    color: '#221C26',
     fontSize: 13,
     fontWeight: '700',
   },
@@ -533,7 +539,7 @@ const styles = StyleSheet.create({
     borderColor: '#FCA5A5',
     paddingHorizontal: 12,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: 14,
   },
   stopBatchBtnText: {
     fontSize: 12,
@@ -544,21 +550,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#F3F1F4',
     paddingHorizontal: 10,
     paddingVertical: 6,
-    borderRadius: 8,
+    borderRadius: 14,
   },
   clearBatchBtnText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#64748B',
+    color: '#68606B',
   },
   batchSummaryCard: {
     backgroundColor: '#F0FDF4',
     borderWidth: 1,
     borderColor: '#BBF7D0',
-    borderRadius: 12,
+    borderRadius: 20,
     padding: 12,
     marginBottom: 16,
   },
@@ -580,19 +586,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
-    borderRadius: 12,
+    borderRadius: 20,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    gap: 12,
+    borderColor: '#ECE8ED',
+    gap: 6,
   },
   batchThumb: {
     width: 50,
     height: 50,
-    borderRadius: 8,
-    backgroundColor: '#F8FAFC',
+    borderRadius: 14,
+    backgroundColor: '#F1F0F1',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#ECE8ED',
   },
   batchItemInfo: {
     flex: 1,
@@ -600,7 +606,7 @@ const styles = StyleSheet.create({
   batchItemStepText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#1E293B',
+    color: '#211C24',
   },
   batchErrorText: {
     fontSize: 11,
@@ -616,25 +622,25 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
   },
   statusBadgeQueued: {
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#F3F1F4',
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 6,
+    borderRadius: 12,
   },
   statusBadgeQueuedText: {
     fontSize: 11,
-    color: '#94A3B8',
+    color: '#766F79',
     fontWeight: '600',
   },
   statusBadgeCancelled: {
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#F3F1F4',
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 6,
+    borderRadius: 12,
   },
   statusBadgeCancelledText: {
     fontSize: 11,
-    color: '#64748B',
+    color: '#68606B',
     fontWeight: '600',
   },
   statusBadgeWorking: {
@@ -655,7 +661,7 @@ const styles = StyleSheet.create({
     borderColor: '#FDE047',
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 6,
+    borderRadius: 12,
   },
   editReviewBtnText: {
     fontSize: 11,
@@ -671,9 +677,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#4F46E5',
+    backgroundColor: '#221C26',
     paddingVertical: 14,
-    borderRadius: 12,
+    borderRadius: 20,
   },
   finishPrimaryBtnText: {
     fontSize: 14,
@@ -685,42 +691,42 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: '#D9D3DB',
     paddingVertical: 12,
-    borderRadius: 12,
+    borderRadius: 20,
   },
   finishSecondaryBtnText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#475569',
+    color: '#554D59',
   },
   processingBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#EEF2FF',
+    backgroundColor: '#F9E9FD',
     padding: 12,
-    borderRadius: 10,
+    borderRadius: 17,
     marginBottom: 16,
   },
   processingText: {
     fontSize: 12,
-    color: '#4F46E5',
+    color: '#221C26',
     fontWeight: '600',
     marginLeft: 10,
   },
   previewContainer: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    borderRadius: 24,
     padding: 14,
     marginBottom: 16,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#ECE8ED',
     alignItems: 'center',
   },
   previewLabel: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#64748B',
+    color: '#68606B',
     marginBottom: 10,
     alignSelf: 'flex-start',
   },
@@ -734,8 +740,8 @@ const styles = StyleSheet.create({
   previewImageWrapper: {
     width: 200,
     height: 200,
-    backgroundColor: '#F8FAFC',
-    borderRadius: 12,
+    backgroundColor: '#F1F0F1',
+    borderRadius: 20,
     padding: 8,
   },
   previewImage: {
@@ -744,18 +750,18 @@ const styles = StyleSheet.create({
   },
   inputsSection: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 14,
+    borderRadius: 24,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#ECE8ED',
   },
   saveGarmentBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#10B981',
-    paddingVertical: 14,
-    borderRadius: 12,
+    backgroundColor: '#111012',
+    paddingVertical: 17,
+    borderRadius: 20,
     marginTop: 20,
   },
   saveGarmentBtnText: {

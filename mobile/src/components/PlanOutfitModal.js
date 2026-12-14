@@ -1,3 +1,4 @@
+import { garmentImage } from '../demo';
 import React, { useState, useEffect } from 'react';
 import {
   StyleSheet,
@@ -33,7 +34,7 @@ const formatDayLabel = (dateStr) => {
       day: 'numeric',
       month: 'short',
     });
-  } catch (e) {
+  } catch {
     return dateStr;
   }
 };
@@ -57,33 +58,33 @@ export default function PlanOutfitModal({
   const [previewOutfit, setPreviewOutfit] = useState(null);
   const [generatingForDay, setGeneratingForDay] = useState(null);
 
+  const latitude = coords?.latitude;
+  const longitude = coords?.longitude;
   useEffect(() => {
-    if (visible) {
-      loadForecastAndPlans();
-    } else {
-      setPreviewDay(null);
-      setPreviewOutfit(null);
-      setGeneratingForDay(null);
+    if (!visible) return;
+    let active = true;
+    async function loadForecastAndPlans() {
+      try {
+        const today = todayLocal();
+        const [forecastDays, upcoming] = await Promise.all([
+          latitude != null ? fetchDailyForecast(latitude, longitude) : fetchDailyForecast(),
+          getUpcomingPlans(),
+        ]);
+        const futureDays = (forecastDays || []).filter((d) => d.date > today);
+        if (!active) return;
+        setDays(futureDays);
+        setExistingPlans(upcoming || []);
+      } catch (err) {
+        console.warn('Tahmin veya planlar yüklenirken hata:', err.message || err);
+      } finally {
+        if (active) setLoading(false);
+      }
     }
-  }, [visible]);
-
-  const loadForecastAndPlans = async () => {
-    setLoading(true);
-    try {
-      const today = todayLocal();
-      const [forecastDays, upcoming] = await Promise.all([
-        coords ? fetchDailyForecast(coords.latitude, coords.longitude) : fetchDailyForecast(),
-        getUpcomingPlans(),
-      ]);
-      const futureDays = (forecastDays || []).filter((d) => d.date > today);
-      setDays(futureDays);
-      setExistingPlans(upcoming || []);
-    } catch (err) {
-      console.warn('Tahmin veya planlar yüklenirken hata:', err.message || err);
-    } finally {
-      setLoading(false);
-    }
-  };
+    loadForecastAndPlans();
+    return () => {
+      active = false;
+    };
+  }, [visible, latitude, longitude]);
 
   // Mevcut kombini seçilen güne planla
   const handlePlanCurrentOutfit = async (day) => {
@@ -98,7 +99,7 @@ export default function PlanOutfitModal({
             text: 'Değiştir',
             onPress: () => executePlan(day.date),
           },
-        ]
+        ],
       );
     } else {
       await executePlan(day.date);
@@ -136,7 +137,7 @@ export default function PlanOutfitModal({
       let preferences = null;
       try {
         preferences = await getPreferenceSignals();
-      } catch (e) {}
+      } catch {}
 
       const weatherForDay = forecastDayToWeatherData(day);
       const generated = await recommendOutfitWithGemini(clothes, weatherForDay, preferences);
@@ -164,7 +165,7 @@ export default function PlanOutfitModal({
       [
         { text: 'Vazgeç', style: 'cancel' },
         { text: 'Değiştir', onPress: () => executePreviewPlan() },
-      ]
+      ],
     );
   };
 
@@ -177,7 +178,10 @@ export default function PlanOutfitModal({
         throw new Error('Kombin kaydedilemedi');
       }
       await planOutfit(saved.id, previewDay.date);
-      Alert.alert('Planlandı', `${formatDayLabel(previewDay.date)} için yeni kombin başarıyla planlandı! 🎉`);
+      Alert.alert(
+        'Planlandı',
+        `${formatDayLabel(previewDay.date)} için yeni kombin başarıyla planlandı! 🎉`,
+      );
       if (typeof onPlanSuccess === 'function') {
         onPlanSuccess();
       }
@@ -190,18 +194,9 @@ export default function PlanOutfitModal({
   };
 
   return (
-    <Modal
-      visible={visible}
-      transparent={true}
-      animationType="slide"
-      onRequestClose={onClose}
-    >
+    <Modal visible={visible} transparent={true} animationType="slide" onRequestClose={onClose}>
       <View style={styles.modalOverlay}>
-        <TouchableOpacity
-          style={StyleSheet.absoluteFill}
-          activeOpacity={1}
-          onPress={onClose}
-        />
+        <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={onClose} />
         <View style={styles.modalSheet}>
           <View style={styles.modalHeader}>
             <View>
@@ -213,13 +208,13 @@ export default function PlanOutfitModal({
               style={styles.modalCloseBtn}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
-              <X size={20} color="#64748B" />
+              <X size={20} color="#68606B" />
             </TouchableOpacity>
           </View>
 
           {loading ? (
             <View style={styles.loadingContainer}>
-              <ActivityIndicator size="large" color="#4F46E5" />
+              <ActivityIndicator size="large" color="#221C26" />
               <Text style={styles.loadingText}>7 günlük hava durumu alınıyor...</Text>
             </View>
           ) : (
@@ -234,18 +229,27 @@ export default function PlanOutfitModal({
                     <Text style={styles.previewDateTitle}>
                       {formatDayLabel(previewDay.date)} için AI Önerisi:
                     </Text>
-                    <TouchableOpacity onPress={() => { setPreviewOutfit(null); setPreviewDay(null); }}>
-                      <X size={16} color="#64748B" />
+                    <TouchableOpacity
+                      onPress={() => {
+                        setPreviewOutfit(null);
+                        setPreviewDay(null);
+                      }}
+                    >
+                      <X size={16} color="#68606B" />
                     </TouchableOpacity>
                   </View>
                   <Text style={styles.previewOutfitTitle}>{previewOutfit.title}</Text>
 
                   {/* Küçük parça kolajı */}
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.previewItemsScroll}>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={styles.previewItemsScroll}
+                  >
                     {previewOutfit.selectedItems.map((item, idx) => (
                       <View key={item.id || idx} style={styles.previewItemCard}>
                         <Image
-                          source={{ uri: item.thumb_url || item.image_url }}
+                          source={garmentImage(item)}
                           style={styles.previewItemImage}
                           resizeMode="contain"
                         />
@@ -307,7 +311,7 @@ export default function PlanOutfitModal({
                         disabled={isPlanningThis || isGeneratingThis}
                       >
                         {isPlanningThis ? (
-                          <ActivityIndicator size="small" color="#4F46E5" />
+                          <ActivityIndicator size="small" color="#221C26" />
                         ) : (
                           <Text style={styles.planCurrentBtnText}>
                             {existing ? 'Değiştir' : 'Günün Kombinini Planla'}
@@ -321,10 +325,10 @@ export default function PlanOutfitModal({
                         disabled={isPlanningThis || isGeneratingThis}
                       >
                         {isGeneratingThis ? (
-                          <ActivityIndicator size="small" color="#6366F1" />
+                          <ActivityIndicator size="small" color="#6B426F" />
                         ) : (
                           <>
-                            <Sparkles size={12} color="#4F46E5" />
+                            <Sparkles size={12} color="#221C26" />
                             <Text style={styles.suggestBtnText}>Bu gün için öner</Text>
                           </>
                         )}
@@ -364,16 +368,16 @@ const styles = StyleSheet.create({
     marginBottom: 14,
     paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: '#F3F1F4',
   },
   modalTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#111012',
   },
   modalSubtitle: {
     fontSize: 12,
-    color: '#64748B',
+    color: '#68606B',
     marginTop: 2,
   },
   modalCloseBtn: {
@@ -386,18 +390,18 @@ const styles = StyleSheet.create({
   loadingText: {
     marginTop: 10,
     fontSize: 13,
-    color: '#64748B',
+    color: '#68606B',
   },
   scrollContent: {
     paddingBottom: 20,
   },
   dayCard: {
-    backgroundColor: '#F8FAFC',
-    borderRadius: 14,
+    backgroundColor: '#F1F0F1',
+    borderRadius: 24,
     padding: 12,
     marginBottom: 10,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#ECE8ED',
   },
   dayInfoCol: {
     marginBottom: 8,
@@ -411,28 +415,28 @@ const styles = StyleSheet.create({
   dayLabel: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#111012',
   },
   weatherSummary: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#334155',
+    color: '#373039',
   },
   weatherConditionText: {
     fontSize: 12,
-    color: '#64748B',
+    color: '#68606B',
   },
   existingBadge: {
-    backgroundColor: '#EEF2FF',
+    backgroundColor: '#F9E9FD',
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 6,
+    borderRadius: 12,
     alignSelf: 'flex-start',
     marginTop: 4,
   },
   existingBadgeText: {
     fontSize: 11,
-    color: '#4F46E5',
+    color: '#221C26',
     fontWeight: '600',
   },
   dayActionsCol: {
@@ -442,15 +446,15 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   planCurrentBtn: {
-    backgroundColor: '#EEF2FF',
-    borderRadius: 8,
+    backgroundColor: '#F9E9FD',
+    borderRadius: 14,
     paddingVertical: 8,
     alignItems: 'center',
   },
   planCurrentBtnText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#4F46E5',
+    color: '#221C26',
   },
   suggestBtn: {
     flexDirection: 'row',
@@ -459,28 +463,28 @@ const styles = StyleSheet.create({
     gap: 4,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 8,
+    borderColor: '#D9D3DB',
+    borderRadius: 14,
     paddingVertical: 7,
   },
   suggestBtnText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#334155',
+    color: '#373039',
   },
   quotaNotice: {
     fontSize: 10,
-    color: '#94A3B8',
+    color: '#766F79',
     textAlign: 'center',
     fontStyle: 'italic',
   },
   previewBox: {
-    backgroundColor: '#EEF2FF',
-    borderRadius: 14,
+    backgroundColor: '#F9E9FD',
+    borderRadius: 24,
     padding: 12,
     marginBottom: 14,
     borderWidth: 1,
-    borderColor: '#C7D2FE',
+    borderColor: '#EAC0F1',
   },
   previewHeader: {
     flexDirection: 'row',
@@ -490,12 +494,12 @@ const styles = StyleSheet.create({
   previewDateTitle: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#4338CA',
+    color: '#422047',
   },
   previewOutfitTitle: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#1E1B4B',
+    color: '#201624',
     marginTop: 4,
     marginBottom: 8,
   },
@@ -505,7 +509,7 @@ const styles = StyleSheet.create({
   previewItemCard: {
     width: 68,
     backgroundColor: '#FFFFFF',
-    borderRadius: 8,
+    borderRadius: 14,
     padding: 6,
     marginRight: 8,
     alignItems: 'center',
@@ -516,7 +520,7 @@ const styles = StyleSheet.create({
   },
   previewItemText: {
     fontSize: 10,
-    color: '#334155',
+    color: '#373039',
     marginTop: 2,
   },
   planPreviewBtn: {
@@ -526,7 +530,7 @@ const styles = StyleSheet.create({
     gap: 6,
     backgroundColor: '#10B981',
     paddingVertical: 9,
-    borderRadius: 8,
+    borderRadius: 14,
     marginTop: 10,
   },
   planPreviewBtnText: {

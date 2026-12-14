@@ -87,9 +87,14 @@ describe('kıyafet analizi (analyzeGarmentWithGemini)', () => {
 });
 
 describe('kombin önerisi (recommendOutfitWithGemini)', () => {
+  test('soğuk havada eksik AI seçimi sıcak bir kombinle tamamlanır',async()=>{
+    mockResponses=[JSON.stringify({selected_item_ids:['t1','b1']})];
+    const outfit=await gemini.recommendOutfitWithGemini(wardrobe,weather);
+    expect(outfit.selectedItems.map(c=>c.id)).toEqual(expect.arrayContaining(['t2','b1','o1']));
+  });
   test('kategori sınırları uygulanır ve gardıropta olmayan id atılır', async () => {
     mockResponses = [JSON.stringify({ selected_item_ids: ['t1', 't2', 'b1', 'a1', 'a2', 'a3', 'yok'], title: 'AI Kombini' })];
-    const outfit = await gemini.recommendOutfitWithGemini(wardrobe, weather);
+    const outfit = await gemini.recommendOutfitWithGemini(wardrobe, {temperature:21,precipitation:0});
     expect(outfit.source).toBe('ai');
     expect(outfit.selectedItems.map((i) => i.id)).toEqual(['t1', 'b1', 'a1', 'a2']);
   });

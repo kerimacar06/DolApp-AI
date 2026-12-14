@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import { garmentImage } from '../demo';
+import React, { useState } from 'react';
 import {
   StyleSheet,
   Text,
@@ -17,30 +18,23 @@ import { updateCloth } from '../services/supabase';
 import { INITIAL_GARMENT_FORM } from '../theme';
 import { getSeasons, getStyles } from '../services/garmentTags';
 
-export default function EditGarmentModal({
-  visible,
-  cloth,
-  onClose,
-  onSave,
-}) {
-  const [form, setForm] = useState(INITIAL_GARMENT_FORM);
+export default function EditGarmentModal({ visible, cloth, onClose, onSave, onTry }) {
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (cloth) {
-      setForm({
-        category: cloth.category || 'top',
-        subcategory: cloth.subcategory || '',
-        primary_color: cloth.primary_color || '',
-        color_hex: cloth.color_hex || '#3B82F6',
-        secondary_color: cloth.secondary_color || '',
-        secondary_color_hex: cloth.secondary_color_hex || '',
-        pattern: cloth.pattern || 'solid',
-        seasons: getSeasons(cloth),
-        styles: getStyles(cloth),
-      });
-    }
-  }, [cloth, visible]);
+  const [form, setForm] = useState(() =>
+    cloth
+      ? {
+          category: cloth.category || 'top',
+          subcategory: cloth.subcategory || '',
+          primary_color: cloth.primary_color || '',
+          color_hex: cloth.color_hex || '#3B82F6',
+          secondary_color: cloth.secondary_color || '',
+          secondary_color_hex: cloth.secondary_color_hex || '',
+          pattern: cloth.pattern || 'solid',
+          seasons: getSeasons(cloth),
+          styles: getStyles(cloth),
+        }
+      : INITIAL_GARMENT_FORM,
+  );
 
   const handleSave = async () => {
     if (!cloth) return;
@@ -63,12 +57,7 @@ export default function EditGarmentModal({
   if (!cloth) return null;
 
   return (
-    <Modal
-      visible={visible}
-      transparent={true}
-      animationType="slide"
-      onRequestClose={onClose}
-    >
+    <Modal visible={visible} transparent={true} animationType="slide" onRequestClose={onClose}>
       <View style={styles.modalOverlay}>
         <TouchableOpacity
           style={StyleSheet.absoluteFill}
@@ -85,29 +74,36 @@ export default function EditGarmentModal({
               style={styles.modalCloseBtn}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
-              <X size={20} color="#64748B" />
+              <X size={20} color="#68606B" />
             </TouchableOpacity>
           </View>
 
-          <ScrollView
-            contentContainerStyle={styles.scrollContent}
-            showsVerticalScrollIndicator={false}
-          >
+          <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
             {/* Kıyafet Görsel Önizlemesi */}
             <View style={styles.imagePreviewWrapper}>
-              <Image
-                source={{ uri: cloth.thumb_url || cloth.image_url }}
-                style={styles.previewImage}
-                resizeMode="contain"
-              />
+              <Image source={garmentImage(cloth)} style={styles.previewImage} resizeMode="contain" />
             </View>
 
+            {onTry && (
+              <TouchableOpacity
+                disabled={saving}
+                style={{
+                  borderRadius: 25,
+                  backgroundColor: '#EDB9FA',
+                  padding: 13,
+                  alignItems: 'center',
+                  marginBottom: 12,
+                }}
+                onPress={() => {
+                  onClose();
+                  onTry(cloth);
+                }}
+              >
+                <Text style={{ fontWeight: '700' }}>Avatarımda dene</Text>
+              </TouchableOpacity>
+            )}
             {/* Ortak GarmentForm */}
-            <GarmentForm
-              value={form}
-              onChange={setForm}
-              disabled={saving}
-            />
+            <GarmentForm value={form} onChange={setForm} disabled={saving} />
 
             {/* Kaydet ve Vazgeç Butonları */}
             <View style={styles.btnRow}>
@@ -126,11 +122,7 @@ export default function EditGarmentModal({
                 )}
               </TouchableOpacity>
 
-              <TouchableOpacity
-                style={styles.cancelBtn}
-                onPress={onClose}
-                disabled={saving}
-              >
+              <TouchableOpacity style={styles.cancelBtn} onPress={onClose} disabled={saving}>
                 <Text style={styles.cancelBtnText}>Vazgeç</Text>
               </TouchableOpacity>
             </View>
@@ -163,12 +155,12 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: '#F3F1F4',
   },
   modalTitle: {
     fontSize: 17,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#111012',
   },
   modalCloseBtn: {
     padding: 4,
@@ -180,10 +172,10 @@ const styles = StyleSheet.create({
     width: 140,
     height: 140,
     alignSelf: 'center',
-    backgroundColor: '#F8FAFC',
-    borderRadius: 14,
+    backgroundColor: '#F1F0F1',
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#ECE8ED',
     padding: 8,
     marginBottom: 12,
   },
@@ -201,7 +193,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: '#10B981',
     paddingVertical: 13,
-    borderRadius: 12,
+    borderRadius: 20,
     gap: 6,
   },
   saveBtnText: {
@@ -210,14 +202,14 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   cancelBtn: {
-    backgroundColor: '#F1F5F9',
-    borderRadius: 12,
+    backgroundColor: '#F3F1F4',
+    borderRadius: 20,
     paddingVertical: 12,
     alignItems: 'center',
   },
   cancelBtnText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#475569',
+    color: '#554D59',
   },
 });

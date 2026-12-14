@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { ChevronDown, ChevronUp, Check } from 'lucide-react-native';
 import { StyleSheet, Text, View, TextInput, TouchableOpacity } from 'react-native';
 import { PATTERN_OPTIONS } from '../theme';
 import {
@@ -7,22 +8,14 @@ import {
   normalizeSeasons,
   normalizeStyles,
   isAllSeasons,
-  legacySeason,
-  legacyStyle,
 } from '../services/garmentTags';
 
 // Kıyafet etiket formu: "Kıyafet Ekle" ekranında ve kayıtlı kıyafeti düzenlerken ortak kullanılır.
 // value: { category, subcategory, primary_color, color_hex, secondary_color, secondary_color_hex, pattern, seasons, styles }
 // onChange(yeniDeğer) her değişiklikte tüm formu döndürür.
 
-export const CATEGORY_OPTIONS = [
-  { id: 'top', label: 'Üst' },
-  { id: 'bottom', label: 'Alt' },
-  { id: 'outerwear', label: 'Dış Giyim' },
-  { id: 'shoes', label: 'Ayakkabı' },
-  { id: 'accessory', label: 'Aksesuar' },
-];
-
+import { CATEGORY_OPTIONS, HEX_REGEX } from '../services/garmentFormData';
+export { CATEGORY_OPTIONS, normalizeGarmentForm } from '../services/garmentFormData';
 export const SEASON_OPTIONS = [
   { id: 'spring', label: 'İlkbahar' },
   { id: 'summer', label: 'Yaz' },
@@ -36,27 +29,19 @@ export const STYLE_OPTIONS = [
   { id: 'sporty', label: 'Spor' },
 ];
 
-const HEX_REGEX = /^#[0-9A-Fa-f]{6}$/;
-
-const PillGroup = ({ options, selected, onSelect, disabled }) => (
-  <View style={styles.pillGroup}>
-    {options.map((opt) => {
-      const active = selected === opt.id;
-      return (
-        <TouchableOpacity
-          key={opt.id}
-          style={[styles.pill, active && styles.pillActive]}
-          onPress={() => onSelect(opt.id)}
-          disabled={disabled}
-          accessibilityRole="radio"
-          accessibilityState={{ selected: active }}
-        >
-          <Text style={[styles.pillText, active && styles.pillTextActive]}>{opt.label}</Text>
-        </TouchableOpacity>
-      );
-    })}
-  </View>
-);
+const palette = [
+  ['Siyah', '#18181A'],
+  ['Beyaz', '#FFFFFF'],
+  ['Gri', '#9A9A9C'],
+  ['Bej', '#DABF9E'],
+  ['Kahverengi', '#855638'],
+  ['Yeşil', '#196649'],
+  ['Mavi', '#3964AD'],
+  ['Mor', '#8B61AA'],
+  ['Pembe', '#EF9EC6'],
+  ['Kırmızı', '#CF3639'],
+  ['Sarı', '#EABE4E'],
+];
 
 export default function GarmentForm({ value, onChange, disabled = false }) {
   const set = (key, v) => onChange({ ...value, [key]: v });
@@ -71,10 +56,16 @@ export default function GarmentForm({ value, onChange, disabled = false }) {
     if (disabled) return;
     if (seasons.includes(seasonId)) {
       if (seasons.length <= 1) return;
-      set('seasons', seasons.filter((s) => s !== seasonId));
+      set(
+        'seasons',
+        seasons.filter((s) => s !== seasonId),
+      );
     } else {
       const next = [...seasons, seasonId];
-      set('seasons', ALL_SEASONS.filter((s) => next.includes(s)));
+      set(
+        'seasons',
+        ALL_SEASONS.filter((s) => next.includes(s)),
+      );
     }
   };
 
@@ -82,252 +73,197 @@ export default function GarmentForm({ value, onChange, disabled = false }) {
     if (disabled) return;
     if (stylesList.includes(styleId)) {
       if (stylesList.length <= 1) return;
-      set('styles', stylesList.filter((s) => s !== styleId));
+      set(
+        'styles',
+        stylesList.filter((s) => s !== styleId),
+      );
     } else {
       const next = [...stylesList, styleId];
-      set('styles', ALL_STYLES.filter((s) => next.includes(s)));
+      set(
+        'styles',
+        ALL_STYLES.filter((s) => next.includes(s)),
+      );
     }
   };
 
+  const [open, setOpen] = useState(null);
+  function row(key, title, summary, children, color) {
+    const expanded = open === key;
+    const Arrow = expanded ? ChevronUp : ChevronDown;
+    return (
+      <View style={styles.section}>
+        <TouchableOpacity
+          disabled={disabled}
+          style={styles.row}
+          accessibilityState={{ expanded }}
+          onPress={() => setOpen(expanded ? null : key)}
+        >
+          <Text style={styles.label}>{title}</Text>
+          {!!color && <View style={[styles.dot, { backgroundColor: color }]} />}
+          <Text style={styles.value} numberOfLines={1}>
+            {summary}
+          </Text>
+          <Arrow size={15} color="#69616B" />
+        </TouchableOpacity>
+        {expanded && <View style={styles.group}>{children}</View>}
+      </View>
+    );
+  }
+  function chips(options, selected, action, multi = false) {
+    return options.map((o) => {
+      const active = selected.includes(o.id);
+      return (
+        <TouchableOpacity
+          key={o.id}
+          style={[styles.pill, active && styles.active]}
+          disabled={disabled}
+          onPress={() => {
+            action(o.id);
+            if (!multi) setOpen(null);
+          }}
+        >
+          <Text style={{ color: active ? 'white' : '#28252A', fontSize: 13 }}>{o.label}</Text>
+        </TouchableOpacity>
+      );
+    });
+  }
+  function colorRow(secondary) {
+    const key = secondary ? 'secondary_color' : 'primary_color',
+      hex = secondary ? 'secondary_color_hex' : 'color_hex';
+    const valid = secondary ? secHexValid : hexValid;
+    const pick = (name, code) => onChange({ ...value, [key]: name, [hex]: code });
+    return row(
+      key,
+      secondary ? 'İkinci renk' : 'Ana renk',
+      value[key] || (secondary ? 'Yok' : 'Seç'),
+      <>
+        {palette.map(([name, code]) => (
+          <TouchableOpacity
+            accessibilityLabel={name}
+            disabled={disabled}
+            key={name}
+            onPress={() => pick(name, code)}
+            style={[styles.swatch, { backgroundColor: code }]}
+          >
+            {value[hex] === code && <Check size={16} color={name === 'Beyaz' ? 'black' : 'white'} />}
+          </TouchableOpacity>
+        ))}
+        <View style={styles.inputs}>
+          <TextInput
+            placeholder="Renk adı"
+            editable={!disabled}
+            value={value[key] || ''}
+            onChangeText={(v) => {
+              const found = palette.find(
+                ([n]) => n.toLocaleLowerCase('tr-TR') === v.trim().toLocaleLowerCase('tr-TR'),
+              );
+              pick(v, found?.[1] || value[hex]);
+            }}
+            style={[styles.input, { flex: 1 }]}
+          />
+          <TextInput
+            placeholder="#RRGGBB"
+            editable={!disabled}
+            maxLength={7}
+            autoCapitalize="characters"
+            value={value[hex] || ''}
+            onChangeText={(v) => set(hex, v.trim())}
+            style={[styles.input, { width: 104 }]}
+          />
+          {secondary && (
+            <TouchableOpacity onPress={() => pick('', '')}>
+              <Text>Sil</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      </>,
+      valid && (!secondary || value[key]) ? value[hex] : null,
+    );
+  }
+  const labels = (opts, ids) =>
+    opts
+      .filter((o) => ids.includes(o.id))
+      .map((o) => o.label)
+      .join(', ');
   return (
     <View>
-      <Text style={styles.label}>Kıyafet Türü / Tanımı</Text>
       <TextInput
         style={styles.input}
-        value={value?.subcategory}
-        onChangeText={(t) => set('subcategory', t)}
-        placeholder="Örn: Lacivert Triko Kazak"
+        accessibilityLabel="Kıyafet türü"
+        placeholder="Kıyafet adı · Örn. Triko kazak"
+        value={value.subcategory}
         editable={!disabled}
+        onChangeText={(v) => set('subcategory', v)}
       />
-
-      <Text style={styles.label}>Kategori</Text>
-      <PillGroup options={CATEGORY_OPTIONS} selected={value?.category} onSelect={(v) => set('category', v)} disabled={disabled} />
-
-      <View style={styles.row}>
-        <View style={styles.colorNameCol}>
-          <Text style={styles.label}>Ana Renk</Text>
-          <TextInput
-            style={styles.input}
-            value={value?.primary_color}
-            onChangeText={(t) => set('primary_color', t)}
-            placeholder="Örn: Lacivert"
-            editable={!disabled}
-          />
-        </View>
-        <View style={styles.hexCol}>
-          <Text style={styles.label}>Hex Kodu</Text>
-          <View style={styles.hexInputRow}>
-            <View style={[styles.swatch, { backgroundColor: hexValid ? value.color_hex : '#E2E8F0' }]} />
-            <TextInput
-              style={[styles.input, styles.hexInput, !hexValid && value?.color_hex ? styles.inputInvalid : null]}
-              value={value?.color_hex}
-              onChangeText={(t) => set('color_hex', t.trim())}
-              placeholder="#1B2A4A"
-              autoCapitalize="characters"
-              maxLength={7}
-              editable={!disabled}
-            />
-          </View>
-        </View>
-      </View>
-
-      <View style={styles.row}>
-        <View style={styles.colorNameCol}>
-          <Text style={styles.label}>İkincil Renk (varsa)</Text>
-          <TextInput
-            style={styles.input}
-            value={value?.secondary_color || ''}
-            onChangeText={(t) => set('secondary_color', t)}
-            placeholder="Örn: Beyaz"
-            editable={!disabled}
-          />
-        </View>
-        <View style={styles.hexCol}>
-          <Text style={styles.label}>Hex Kodu</Text>
-          <View style={styles.hexInputRow}>
-            <View
-              style={[
-                styles.swatch,
-                secHexValid
-                  ? { backgroundColor: value.secondary_color_hex }
-                  : styles.swatchEmpty,
-              ]}
-            />
-            <TextInput
-              style={[
-                styles.input,
-                styles.hexInput,
-                !secHexValid && value?.secondary_color_hex ? styles.inputInvalid : null,
-              ]}
-              value={value?.secondary_color_hex || ''}
-              onChangeText={(t) => set('secondary_color_hex', t.trim())}
-              placeholder="#FFFFFF"
-              autoCapitalize="characters"
-              maxLength={7}
-              editable={!disabled}
-            />
-          </View>
-        </View>
-      </View>
-
-      <Text style={styles.label}>Desen</Text>
-      <PillGroup
-        options={PATTERN_OPTIONS}
-        selected={value?.pattern || 'solid'}
-        onSelect={(v) => set('pattern', v)}
-        disabled={disabled}
-      />
-
-      <Text style={styles.label}>Mevsim</Text>
-      <View style={styles.pillGroup}>
-        <TouchableOpacity
-          key="all_season"
-          style={[styles.pill, isAll && styles.pillActive]}
-          onPress={() => !disabled && set('seasons', [...ALL_SEASONS])}
-          disabled={disabled}
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: isAll }}
-        >
-          <Text style={[styles.pillText, isAll && styles.pillTextActive]}>Dört Mevsim</Text>
-        </TouchableOpacity>
-        {SEASON_OPTIONS.map((opt) => {
-          const active = seasons.includes(opt.id);
-          return (
-            <TouchableOpacity
-              key={opt.id}
-              style={[styles.pill, active && styles.pillActive]}
-              onPress={() => toggleSeason(opt.id)}
-              disabled={disabled}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: active }}
-            >
-              <Text style={[styles.pillText, active && styles.pillTextActive]}>{opt.label}</Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-
-      <Text style={styles.label}>Tarz</Text>
-      <View style={styles.pillGroup}>
-        {STYLE_OPTIONS.map((opt) => {
-          const active = stylesList.includes(opt.id);
-          return (
-            <TouchableOpacity
-              key={opt.id}
-              style={[styles.pill, active && styles.pillActive]}
-              onPress={() => toggleStyle(opt.id)}
-              disabled={disabled}
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: active }}
-            >
-              <Text style={[styles.pillText, active && styles.pillTextActive]}>{opt.label}</Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+      {row(
+        'category',
+        'Kategori',
+        labels(CATEGORY_OPTIONS, [value.category]),
+        chips(CATEGORY_OPTIONS, [value.category], (id) => set('category', id)),
+      )}
+      {colorRow(false)}
+      {colorRow(true)}
+      {row(
+        'pattern',
+        'Desen',
+        labels(PATTERN_OPTIONS, [value.pattern]),
+        chips(PATTERN_OPTIONS, [value.pattern], (id) => set('pattern', id)),
+      )}
+      {row(
+        'seasons',
+        'Mevsim',
+        isAll ? 'Dört mevsim' : labels(SEASON_OPTIONS, seasons),
+        <>
+          <TouchableOpacity
+            disabled={disabled}
+            style={[styles.pill, isAll && styles.active]}
+            onPress={() => set('seasons', [...ALL_SEASONS])}
+          >
+            <Text style={{ color: isAll ? 'white' : 'black', fontSize: 13 }}>Dört mevsim</Text>
+          </TouchableOpacity>
+          {chips(
+            SEASON_OPTIONS,
+            isAll ? [] : seasons,
+            (id) => (isAll ? set('seasons', [id]) : toggleSeason(id)),
+            true,
+          )}
+        </>,
+      )}
+      {row(
+        'styles',
+        'Tarz',
+        labels(STYLE_OPTIONS, stylesList),
+        chips(STYLE_OPTIONS, stylesList, toggleStyle, true),
+      )}
     </View>
   );
 }
 
-// Kaydetmeden önce çağrılır; geçersiz alanları güvenli varsayılana çeker.
-export const normalizeGarmentForm = (form) => {
-  const secColor = (form?.secondary_color || '').trim();
-  const secHex = HEX_REGEX.test(form?.secondary_color_hex || '') ? form.secondary_color_hex : null;
-  const seasons = normalizeSeasons(form?.seasons ?? form?.season);
-  const styles = normalizeStyles(form?.styles ?? form?.style);
-
-  return {
-    category: CATEGORY_OPTIONS.some((o) => o.id === form?.category) ? form.category : 'top',
-    subcategory: (form?.subcategory || '').trim() || 'Genel Parça',
-    primary_color: (form?.primary_color || '').trim() || 'Standart',
-    color_hex: HEX_REGEX.test(form?.color_hex || '') ? form.color_hex : '#9CA3AF',
-    secondary_color: secColor || null,
-    secondary_color_hex: secColor && secHex ? secHex : null,
-    pattern: PATTERN_OPTIONS.some((o) => o.id === form?.pattern) ? form.pattern : 'solid',
-    seasons,
-    styles,
-    season: legacySeason(seasons),
-    style: legacyStyle(styles),
-  };
-};
-
 const styles = StyleSheet.create({
-  label: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#334155',
-    marginBottom: 6,
-    marginTop: 10,
-  },
+  section: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E5DFE6' },
+  row: { minHeight: 47, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  label: { fontWeight: '600', fontSize: 14, color: '#221B25', marginRight: 'auto' },
+  value: { fontSize: 14, color: '#605664', flexShrink: 1 },
+  group: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, paddingBottom: 12 },
+  inputs: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: 7 },
   input: {
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    backgroundColor: '#F5F2F6',
+    color: '#221C25',
+    paddingHorizontal: 13,
+    height: 46,
+    borderRadius: 14,
     fontSize: 14,
-    color: '#0F172A',
-    backgroundColor: '#F8FAFC',
   },
-  inputInvalid: {
-    borderColor: '#F59E0B',
-  },
-  row: {
-    flexDirection: 'row',
-  },
-  colorNameCol: {
-    flex: 1,
-    marginRight: 8,
-  },
-  hexCol: {
-    width: 128,
-  },
-  hexInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
+  dot: { height: 17, width: 17, borderRadius: 10, borderWidth: 1, borderColor: '#0001' },
   swatch: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
+    height: 34,
+    width: 34,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    marginRight: 6,
-  },
-  swatchEmpty: {
-    backgroundColor: '#F1F5F9',
-    borderStyle: 'dashed',
-  },
-  hexInput: {
-    flex: 1,
-  },
-  pillGroup: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    marginTop: 4,
-  },
-  pill: {
+    borderColor: '#0002',
+    alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 32,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    marginRight: 6,
-    marginBottom: 6,
   },
-  pillActive: {
-    backgroundColor: '#4F46E5',
-    borderColor: '#4F46E5',
-  },
-  pillText: {
-    fontSize: 12,
-    lineHeight: 16,
-    color: '#475569',
-  },
-  pillTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '600',
-  },
+  pill: { borderRadius: 22, backgroundColor: '#F5F2F6', paddingHorizontal: 13, paddingVertical: 10 },
+  active: { backgroundColor: '#201B23' },
 });

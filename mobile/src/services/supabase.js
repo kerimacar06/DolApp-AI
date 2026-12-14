@@ -1,3 +1,4 @@
+import { deviceLooks } from './deviceLooks';
 import 'react-native-url-polyfill/auto';
 import { createClient } from '@supabase/supabase-js';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -334,7 +335,7 @@ export const todayLocal = () => {
 };
 
 export const saveOutfit = async (outfit, weather) => {
-  if (!isSupabaseConfigured()) return null;
+  if (!isSupabaseConfigured()) return deviceLooks.save(outfit,weather);
 
   try {
     const { data, error } = await supabase
@@ -363,7 +364,7 @@ export const saveOutfit = async (outfit, weather) => {
 };
 
 export const updateOutfit = async (id, patch) => {
-  if (!isSupabaseConfigured()) return null;
+  if (!isSupabaseConfigured()) return deviceLooks.update(id,patch);
 
   try {
     const { data, error } = await supabase
@@ -382,7 +383,7 @@ export const updateOutfit = async (id, patch) => {
 };
 
 export const markOutfitWorn = async (outfitId, wornOn = todayLocal()) => {
-  if (!isSupabaseConfigured()) return null;
+  if (!isSupabaseConfigured()) return deviceLooks.wear(outfitId,wornOn);
 
   try {
     // Aynı gün zaten işaretliyse dokunma (outfit_wears'ta UPDATE politikası yok)
@@ -416,7 +417,7 @@ export const markOutfitWorn = async (outfitId, wornOn = todayLocal()) => {
 };
 
 export const unmarkOutfitWorn = async (outfitId, wornOn = todayLocal()) => {
-  if (!isSupabaseConfigured()) return false;
+  if (!isSupabaseConfigured()) return deviceLooks.undo(outfitId,wornOn);
 
   try {
     const { error } = await supabase
@@ -434,7 +435,7 @@ export const unmarkOutfitWorn = async (outfitId, wornOn = todayLocal()) => {
 };
 
 export const getWearHistory = async (limit = 60) => {
-  if (!isSupabaseConfigured()) return [];
+  if (!isSupabaseConfigured()) return deviceLooks.history(limit);
 
   try {
     const { data, error } = await supabase
@@ -452,7 +453,7 @@ export const getWearHistory = async (limit = 60) => {
 };
 
 export const getFavoriteOutfits = async () => {
-  if (!isSupabaseConfigured()) return [];
+  if (!isSupabaseConfigured()) return deviceLooks.favorites();
 
   try {
     const { data, error } = await supabase
@@ -549,7 +550,7 @@ export const getPreferenceSignals = async () => {
 };
 
 export const getOutfitState = async (outfitId) => {
-  if (!isSupabaseConfigured() || !outfitId) return null;
+  if (!isSupabaseConfigured()) return deviceLooks.state(outfitId,todayLocal());
 
   try {
     const today = todayLocal();

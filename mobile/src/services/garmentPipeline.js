@@ -2,7 +2,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { removeBackground } from './removeBg';
 import { analyzeGarmentWithGemini } from './gemini';
 import { uploadClothAssets, addCloth, isSupabaseConfigured } from './supabase';
-import { normalizeGarmentForm } from '../components/GarmentForm';
+import { normalizeGarmentForm } from './garmentFormData';
 
 // Bir fotoğrafı baştan sona işleyip gardıroba kaydeder: arka plan silme → AI etiketleme → yükleme → kayıt.
 // Toplu yüklemede (galeriden çoklu seçim) her fotoğraf için sırayla çağrılır.

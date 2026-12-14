@@ -1,4 +1,5 @@
-import { useState, useEffect } from 'react';
+import { useInitialLoad } from '../hooks/useInitialLoad';
+import { useState } from 'react';
 import * as Location from 'expo-location';
 import { fetchWeatherData } from '../services/weather';
 
@@ -39,7 +40,7 @@ export function useWeather() {
                   const name = geo.city || geo.subregion || geo.region;
                   if (name) cityName = name;
                 }
-              } catch (geoErr) {
+              } catch {
                 // Ters coğrafi kodlama hata verirse sessizce atla
               }
             }
@@ -64,9 +65,7 @@ export function useWeather() {
     }
   };
 
-  useEffect(() => {
-    loadWeather();
-  }, []);
+  useInitialLoad(loadWeather);
 
   return {
     weather,

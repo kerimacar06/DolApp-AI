@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useEffectEvent, useRef } from 'react';
 import { Alert } from 'react-native';
 import {
   saveOutfit,
@@ -28,8 +28,10 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
   // Gecikmeli yanıt geldiğinde en güncel kombine ve kayıt kimliğine bakmak için
   const outfitRef = useRef(null);
   const savedIdRef = useRef(null);
-  outfitRef.current = recommendedOutfit;
-  savedIdRef.current = savedOutfitId;
+  useLayoutEffect(() => {
+    outfitRef.current = recommendedOutfit;
+    savedIdRef.current = savedOutfitId;
+  }, [recommendedOutfit, savedOutfitId]);
 
   // Bekleyen açıklama yenilemesini iptal eder (yeni öneri ya da plan yüklenince eski yanıt yazılmasın)
   const cancelExplanationRefresh = () => {
@@ -59,7 +61,13 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
       if (!explanation || !sameItems) return;
 
       const texts = {
-        title: explanation.title,
+        title:
+          explanation.source === 'rules'
+            ? items
+                .slice(0, 2)
+                .map((i) => i.subcategory || i.category)
+                .join(' · ')
+            : explanation.title,
         weather_reasoning: explanation.weather_reasoning,
         color_reasoning: explanation.color_reasoning,
         styling_tips: explanation.styling_tips,
@@ -68,7 +76,7 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
       setRecommendedOutfit(updated);
       const outfitId = savedIdRef.current;
       saveDailyOutfit(updated, outfitId).catch((err) =>
-        console.warn('Günün kombini önbelleği güncellenemedi:', err)
+        console.warn('Günün kombini önbelleği güncellenemedi:', err),
       );
       if (outfitId) {
         updateOutfit(outfitId, {
@@ -90,6 +98,7 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
       Alert.alert('Gardırobunuz Boş', 'Kombin önerebilmemiz için önce birkaç kıyafet eklemelisiniz.');
       return;
     }
+    if (loadingOutfit) return;
     setLoadingOutfit(true);
     cancelExplanationRefresh();
     // Yeni kombin gelince eylem durumlarını sıfırla
@@ -107,11 +116,16 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
       }
 
       const currentWeather = weather;
-      const outfit = await recommendOutfitWithGemini(listToUse, currentWeather, preferences);
+      const outfit = await recommendOutfitWithGemini(
+        listToUse,
+        currentWeather,
+        preferences,
+        recommendedOutfit?.selectedItems,
+      );
       setRecommendedOutfit(outfit);
       // Yeni öneri gelince önbelleğe kaydet
       saveDailyOutfit(outfit, null).catch((err) =>
-        console.warn('Günün kombini önbelleğe kaydedilemedi:', err)
+        console.warn('Günün kombini önbelleğe kaydedilemedi:', err),
       );
     } catch (err) {
       Alert.alert('Hata', 'Kombin oluşturulurken bir sorun çıktı: ' + err.message);
@@ -130,7 +144,7 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
         setSavedOutfitId(saved.id);
         // İlk kez kaydedilince önbelleği ID ile güncelle
         saveDailyOutfit(recommendedOutfit, saved.id).catch((err) =>
-          console.warn('Günün kombini önbelleği güncellenemedi:', err)
+          console.warn('Günün kombini önbelleği güncellenemedi:', err),
         );
         return saved.id;
       }
@@ -220,37 +234,22 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
     const updatedOutfit = {
       ...recommendedOutfit,
       selectedItems: recommendedOutfit.selectedItems.map((i) =>
-        i.id === updatedCloth.id ? { ...i, ...updatedCloth } : i
+        i.id === updatedCloth.id ? { ...i, ...updatedCloth } : i,
       ),
     };
     setRecommendedOutfit(updatedOutfit);
     saveDailyOutfit(updatedOutfit, savedOutfitId).catch((err) =>
-      console.warn('Günün kombini önbelleği güncellenemedi:', err)
+      console.warn('Günün kombini önbelleği güncellenemedi:', err),
     );
-  };
-
-  // Bir kıyafet silindiğinde kombindeki parçasını çıkar
-  const handleClothDeleted = (deletedCloth) => {
-    if (!deletedCloth || !deletedCloth.id || !recommendedOutfit?.selectedItems) return;
-    if (!recommendedOutfit.selectedItems.some((i) => i.id === deletedCloth.id)) return;
-
-    const updatedOutfit = {
-      ...recommendedOutfit,
-      selectedItems: recommendedOutfit.selectedItems.filter((i) => i.id !== deletedCloth.id),
-    };
-    setRecommendedOutfit(updatedOutfit);
-    saveDailyOutfit(updatedOutfit, savedOutfitId).catch((err) =>
-      console.warn('Günün kombini önbelleği güncellenemedi:', err)
-    );
-    scheduleExplanationRefresh(updatedOutfit.selectedItems);
   };
 
   // Başka sekmeden dönüldüğünde son durumu yenile
   useEffect(() => {
+    let current = true;
     if (activeTab === 'outfit' && savedOutfitId) {
       getOutfitState(savedOutfitId)
         .then((state) => {
-          if (state) {
+          if (current && state) {
             setOutfitFeedback(state.feedback);
             setIsOutfitFavorite(state.isFavorite);
             setWornToday(state.wornToday);
@@ -260,6 +259,9 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
           console.warn('Kombin durumu yenilenirken hata:', err.message || err);
         });
     }
+    return () => {
+      current = false;
+    };
   }, [activeTab, savedOutfitId]);
 
   // Parça güncellemesini veritabanına, state'e ve önbelleğe uygula
@@ -271,44 +273,57 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
       source: 'edited',
     };
 
-    if (savedOutfitId) {
-      setActionLoading(true);
-      try {
-        const newItemIds = newSelectedItems.map((i) => i.id);
-        await updateOutfit(savedOutfitId, {
-          item_ids: newItemIds,
-          feedback: null,
-          source: 'edited',
-        });
-        setOutfitFeedback(null);
-        setRecommendedOutfit(updatedOutfitObj);
-        saveDailyOutfit(updatedOutfitObj, savedOutfitId).catch((err) =>
-          console.warn('Günün kombini önbelleği güncellenemedi:', err)
-        );
-        scheduleExplanationRefresh(newSelectedItems);
-      } catch (err) {
-        Alert.alert('Hata', 'Kombin güncellenirken sorun oluştu: ' + err.message);
-      } finally {
-        setActionLoading(false);
-      }
-    } else {
-      setRecommendedOutfit(updatedOutfitObj);
-      saveDailyOutfit(updatedOutfitObj, null).catch((err) =>
-        console.warn('Günün kombini önbelleği güncellenemedi:', err)
-      );
-      scheduleExplanationRefresh(newSelectedItems);
-    }
+    // A saved or worn outfit is immutable when the user tries a different item.
+    cancelExplanationRefresh();
+    setSavedOutfitId(null);
+    setIsOutfitFavorite(false);
+    setWornToday(false);
+    setOutfitFeedback(null);
+    updatedOutfitObj.title =
+      newSelectedItems
+        .map((i) => i.subcategory)
+        .filter(Boolean)
+        .slice(0, 2)
+        .join(' · ') || 'Kombinim';
+    updatedOutfitObj.color_reasoning = '';
+    updatedOutfitObj.weather_reasoning = '';
+    updatedOutfitObj.styling_tips = '';
+    setRecommendedOutfit(updatedOutfitObj);
+    saveDailyOutfit(updatedOutfitObj, null);
+    scheduleExplanationRefresh(newSelectedItems);
   };
+
+  // Bir kıyafet silindiğinde kombindeki parçasını çıkar
+  const handleClothDeleted = (deletedCloth) => {
+    if (!deletedCloth || !deletedCloth.id || !recommendedOutfit?.selectedItems) return;
+    if (!recommendedOutfit.selectedItems.some((i) => i.id === deletedCloth.id)) return;
+
+    const updatedOutfit = {
+      ...recommendedOutfit,
+      selectedItems: recommendedOutfit.selectedItems.filter((i) => i.id !== deletedCloth.id),
+    };
+    if (!updatedOutfit.selectedItems.length) {
+      setRecommendedOutfit(null);
+      setSavedOutfitId(null);
+      setIsOutfitFavorite(false);
+      setWornToday(false);
+      return;
+    }
+    applyItemsUpdate(updatedOutfit.selectedItems);
+  };
+
+  const generateInitial = useEffectEvent(() => handleGenerateOutfit());
+  const hasLook = Boolean(recommendedOutfit);
 
   // Otomatik kombin: önce bugünün önbelleğini kontrol et, yoksa üret
   useEffect(() => {
     let isMounted = true;
 
     const initOutfit = async () => {
-      if (clothes.length > 0 && !loadingWeather && !recommendedOutfit) {
+      if (clothes.length > 0 && !loadingWeather && !hasLook) {
         try {
           const cached = await loadDailyOutfit(clothes);
-          if (cached && cached.outfit) {
+          if (cached?.outfit && cached.outfit.source !== 'demo') {
             if (!isMounted) return;
             setRecommendedOutfit(cached.outfit);
             setSavedOutfitId(cached.savedOutfitId);
@@ -332,7 +347,7 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
 
         // Önbellek yoksa AI ile üret
         if (isMounted) {
-          handleGenerateOutfit();
+          generateInitial();
         }
       }
     };
@@ -342,7 +357,7 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
     return () => {
       isMounted = false;
     };
-  }, [clothes.length, loadingWeather]);
+  }, [clothes, loadingWeather, hasLook]);
 
   // Bir plan seçildiğinde veya günün planı yüklendiğinde günün kombini olarak ata
   const loadPlannedOutfit = async (plan) => {
@@ -378,7 +393,7 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
     }
 
     saveDailyOutfit(loadedOutfit, plan.outfit_id).catch((err) =>
-      console.warn('Planlanan kombin önbelleğe kaydedilemedi:', err)
+      console.warn('Planlanan kombin önbelleğe kaydedilemedi:', err),
     );
   };
 

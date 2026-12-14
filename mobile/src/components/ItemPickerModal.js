@@ -1,3 +1,4 @@
+import { garmentImage } from '../demo';
 import React from 'react';
 import {
   StyleSheet,
@@ -53,7 +54,7 @@ export default function ItemPickerModal({
               style={styles.modalCloseBtn}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
-              <X size={20} color="#64748B" />
+              <X size={20} color="#68606B" />
             </TouchableOpacity>
           </View>
 
@@ -67,7 +68,7 @@ export default function ItemPickerModal({
                   onPress={() => setPickerCategory(cat.id)}
                 >
                   <Text style={styles.categorySelectItemText}>{cat.label}</Text>
-                  <ChevronRight size={18} color="#94A3B8" />
+                  <ChevronRight size={18} color="#766F79" />
                 </TouchableOpacity>
               ))}
             </View>
@@ -121,7 +122,7 @@ export default function ItemPickerModal({
                         </View>
                       )}
                       <Image
-                        source={{ uri: item.thumb_url || item.image_url }}
+                        source={garmentImage(item)}
                         style={styles.pickerImage}
                         resizeMode="contain"
                       />
@@ -129,7 +130,7 @@ export default function ItemPickerModal({
                         <View
                           style={[
                             styles.colorDot,
-                            { backgroundColor: item.color_hex || '#4F46E5' },
+                            { backgroundColor: item.color_hex || '#221C26' },
                           ]}
                         />
                         <Text
@@ -193,12 +194,12 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: '#F3F1F4',
   },
   modalTitle: {
     fontSize: 17,
     fontWeight: '700',
-    color: '#0F172A',
+    color: '#111012',
   },
   modalCloseBtn: {
     padding: 4,
@@ -211,27 +212,27 @@ const styles = StyleSheet.create({
   },
   pickerCard: {
     width: (width - 40 - 20) / 3,
-    backgroundColor: '#F8FAFC',
-    borderRadius: 12,
+    backgroundColor: '#F1F0F1',
+    borderRadius: 20,
     padding: 8,
     alignItems: 'center',
     borderWidth: 1.5,
-    borderColor: '#E2E8F0',
+    borderColor: '#ECE8ED',
     position: 'relative',
     marginBottom: 4,
   },
   pickerCardCurrent: {
-    borderColor: '#4F46E5',
-    backgroundColor: '#EEF2FF',
+    borderColor: '#221C26',
+    backgroundColor: '#F9E9FD',
   },
   currentBadge: {
     position: 'absolute',
     top: 4,
     left: 4,
-    backgroundColor: '#4F46E5',
+    backgroundColor: '#221C26',
     paddingHorizontal: 6,
     paddingVertical: 2,
-    borderRadius: 6,
+    borderRadius: 12,
     zIndex: 5,
   },
   currentBadgeText: {
@@ -260,12 +261,12 @@ const styles = StyleSheet.create({
   pickerSubcategoryText: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#334155',
+    color: '#373039',
     flexShrink: 1,
   },
   modalEmptyNotice: {
     fontSize: 13,
-    color: '#64748B',
+    color: '#68606B',
     textAlign: 'center',
     marginTop: 8,
     marginBottom: 12,
@@ -278,10 +279,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#F1F0F1',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 12,
+    borderColor: '#ECE8ED',
+    borderRadius: 20,
     paddingHorizontal: 16,
     paddingVertical: 14,
     marginBottom: 10,
@@ -289,7 +290,7 @@ const styles = StyleSheet.create({
   categorySelectItemText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#1E293B',
+    color: '#211C24',
   },
   modalCategoryFilterRow: {
     flexDirection: 'row',
@@ -299,24 +300,24 @@ const styles = StyleSheet.create({
   modalCatPill: {
     paddingHorizontal: 12,
     paddingVertical: 6,
-    borderRadius: 16,
-    backgroundColor: '#F1F5F9',
+    borderRadius: 26,
+    backgroundColor: '#F3F1F4',
   },
   modalCatPillActive: {
-    backgroundColor: '#4F46E5',
+    backgroundColor: '#221C26',
   },
   modalCatPillText: {
     fontSize: 12,
     fontWeight: '500',
-    color: '#64748B',
+    color: '#68606B',
   },
   modalCatPillTextActive: {
     color: '#FFFFFF',
     fontWeight: '600',
   },
   modalCancelBtn: {
-    backgroundColor: '#F1F5F9',
-    borderRadius: 12,
+    backgroundColor: '#F3F1F4',
+    borderRadius: 20,
     paddingVertical: 12,
     alignItems: 'center',
     marginTop: 8,
@@ -324,6 +325,6 @@ const styles = StyleSheet.create({
   modalCancelBtnText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#475569',
+    color: '#554D59',
   },
 });

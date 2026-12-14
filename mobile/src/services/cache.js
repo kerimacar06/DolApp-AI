@@ -63,7 +63,9 @@ export const loadDailyOutfit = async (clothes = []) => {
   const selectedItems = (stored.outfit.itemIds || []).map((id) => byId.get(id)).filter(Boolean);
   const hasTop = selectedItems.some((i) => i.category === 'top');
   const hasBottom = selectedItems.some((i) => i.category === 'bottom');
-  if (!hasTop || !hasBottom) return null;
+  // Preserve a deliberately partial try-on, but never silently reuse a deleted base item.
+  const completeEdit=stored.outfit.isEdited && selectedItems.length>0 && selectedItems.length===stored.outfit.itemIds.length;
+  if ((!hasTop || !hasBottom) && !completeEdit) return null;
 
   const { itemIds, ...texts } = stored.outfit;
   return {
