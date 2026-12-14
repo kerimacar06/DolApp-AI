@@ -1,5 +1,6 @@
 import { panelUV, sampleRow } from './cut';
 import { dimensions } from './body';
+import { accessorySlot } from '../services/garmentTypes';
 
 const tau = Math.PI * 2;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -58,6 +59,19 @@ function profileAt(rows, y) {
   return rows[rows.length - 1].slice(1);
 }
 
+// The most common colour in the photo. An open coat shows its lining, so there the tagged
+// colour is the better one.
+const mainColor = (item) =>
+  (item.shape?.front === 'open' && item.color_hex) || item.cut?.hex || item.color_hex;
+// How far each garment length reaches below the neck, as [shortest, longest].
+const LENGTHS = {
+  waist: [50, 63],
+  hip: [58, 74],
+  thigh: [74, 92],
+  knee: [94, 108],
+  ankle: [118, 130],
+};
+
 export function buildModel(profile, items) {
   const { mass, leg, arm, waist, shoulder, hip, scale } = dimensions(profile);
   const bulk = Math.sqrt(mass);
@@ -66,7 +80,7 @@ export function buildModel(profile, items) {
   // Joins rings of [x, y, z, u, v, front] with the same point count into a smooth surface.
   function surface(rings, material, { open = false, fold = 0, textured = false } = {}) {
     const item = typeof material === 'object' ? material : null;
-    const color = rgb(item ? item.cut?.hex || item.color_hex : material);
+    const color = rgb(item ? mainColor(item) : material);
     const key = (textured && item?.texture) || '';
     const last = rings[0].length - 1;
     // One flat list of 13 numbers per point: position, texture, normal, colour, fabric.
@@ -122,7 +136,7 @@ export function buildModel(profile, items) {
         put(a + 1);
         put(b + 1);
       }
-    group.parts.push(out);
+    group.parts.push({ out, category: item?.category || null });
     group.size += out.length;
   }
 
@@ -248,20 +262,26 @@ export function buildModel(profile, items) {
     base = '#E5DED9',
     dark = '#262228',
     hair = '#2B2225';
-  const cap = accessories.find((c) => /şapka|bere|cap/.test(name(c)));
-  const glasses = accessories.find((c) => /gözlü|glass/.test(name(c)));
+  const worn = (slot) => accessories.find((c) => accessorySlot(c) === slot);
+  const cap = worn('hat'),
+    glasses = worn('glasses'),
+    gloves = worn('gloves');
 
   // ---- Measurements of the clothes, read from their photos when possible ----
   const belt = leg + 20;
   const neck = 150.6;
-  const topLength = (cut, fallback) =>
-    cut
+  const topLength = (item, fallback) => {
+    const cut = item?.cut;
+    const measured = cut
       ? clamp(
           cut.torso > 0.46 ? 62 * (0.71 / cut.torso) ** 0.36 : 72.5 * (0.46 / cut.torso) ** 1.15,
-          44,
+          52,
           112,
         )
       : fallback;
+    const known = LENGTHS[item?.shape?.length];
+    return known ? clamp(measured, ...known) : measured;
+  };
   const fit = (cut) => (cut ? clamp((cut.torso - 0.64) * 12, 0, 3.4) : 1);
   const longName = /kazak|sweat|kapüş|uzun kol|triko|hırka|hoodie/;
   const shortName = /tişört|t-shirt|tshirt|polo|kısa kol/;
@@ -269,9 +289,13 @@ export function buildModel(profile, items) {
   function sleeveReach(item) {
     const cut = item?.cut;
     const named = longName.test(name(item)) ? 1 : shortName.test(name(item)) ? 0.4 : null;
-    if (/atlet|askılı|kolsuz|yelek/.test(name(item))) return 0;
-    if (!cut) return named ?? 1;
-    if (!cut.sleeve) return named ?? (cut.split ? 1 : 0);
+    const known = item?.shape?.sleeves;
+    if (/atlet|askılı|kolsuz|yelek/.test(name(item)) || known === 'none') return 0;
+    // Sleeves that lie against the body are invisible in the outline. Bare arms under a coat
+    // look far worse than a sleeve too many, so without other knowledge there is a sleeve.
+    if (known === 'long' || item?.category === 'outerwear') return 1;
+    if (!cut?.sleeve) return named ?? (known ? 0.42 : /elbise/.test(name(item)) ? 0 : 1);
+    if (known === 'short') return clamp((cut.sleeve * 50 + 8) / arm, 0.28, 0.6);
     const measured = (cut.sleeve * 50 + 8) / arm;
     if (named === 1) return 1;
     if (named) return clamp(measured, 0.28, 0.6);
@@ -442,7 +466,7 @@ export function buildModel(profile, items) {
       cap,
       { fold: 0.1 },
     );
-    oval(0, 166.2, 10.4, 7.4, 0.55, 7, cap, 26);
+    if (!/bere/.test(name(cap))) oval(0, 166.2, 10.4, 7.4, 0.55, 7, cap, 26);
     oval(0, 177.1, 0, 0.8, 0.5, 0.8, cap);
     loft(
       [
@@ -488,7 +512,7 @@ export function buildModel(profile, items) {
     (cutB && !cutB.split && cutB.ratio > 0.62 && !/pant|jean|kot|şort/.test(name(pants)));
   const legX = hip * 0.5;
   const legEndLimit = 24;
-  const hemTop = neck - topLength(top?.cut, 64);
+  const hemTop = neck - topLength(top, 64);
   const croppedTop = hemTop > leg + 10;
   // Trousers stop just inside the top that covers them, so they never show through it.
   const coverY = croppedTop ? belt : Math.max(hemTop + 2.5, legEndLimit);
@@ -502,7 +526,7 @@ export function buildModel(profile, items) {
       : 100;
   const full = !skirt && !namedShort && (namedLong || bottomLength > 78);
   const legEnd = full ? 6.2 : Math.max(8, belt - Math.min(bottomLength, skirt ? 92 : 74));
-  const dress = top?.cut && !pants && topLength(top.cut) > 84;
+  const dress = top?.cut && !pants && topLength(top) > 84;
   const bare = dress || skirt || !full;
   const crotchY = leg * 0.985;
   // Line the crotch in the photo up with the crotch of the avatar.
@@ -675,7 +699,7 @@ export function buildModel(profile, items) {
 
   const topReach = sleeveReach(top);
   const coatReach = coat ? sleeveReach({ ...coat, subcategory: name(coat).replace('triko', '') }) : 0;
-  const lengthTop = topLength(top?.cut, 64);
+  const lengthTop = topLength(top, 64);
   const easeTop = fit(top?.cut) * (coat ? 0.45 : 1);
   if (hemTop > leg + 12)
     loft(
@@ -706,8 +730,9 @@ export function buildModel(profile, items) {
       { fold: 0.06 },
     );
   }
-  const hood = /kapüş|hood/.test(name(top));
-  if (hood) {
+  for (const item of [top, coat]) {
+    if (!item || !(item.shape?.hood || /kapüş|hood|parka/.test(name(item)))) continue;
+    const out = item === coat ? 1.9 : 0;
     loft(
       curve(
         [
@@ -717,10 +742,10 @@ export function buildModel(profile, items) {
           [151, 8.8, 7.4, 0, -2.4],
           [153, 6.9, 6.4, 0, -1.4],
           [152, 6, 5.8, 0, -1],
-        ],
+        ].map(([y, w, d, x, z]) => [y + out * 0.4, w + out, d + out, x, z - out * 0.5]),
         4,
       ),
-      top,
+      item,
       { fold: 0.3, segments: 32 },
     );
   }
@@ -750,7 +775,7 @@ export function buildModel(profile, items) {
         [hx, hy - 1, 3.8, 2.65, 2.2],
         [hx - side * 0.1, hy + 2, 3.2, 2.72 * Math.sqrt(bulk), 2.78 * Math.sqrt(bulk)],
       ],
-      skin,
+      gloves || skin,
       { segments: 16 },
     );
     for (let f = 0; f < 4; f++) {
@@ -766,7 +791,7 @@ export function buildModel(profile, items) {
           ],
           3,
         ),
-        skin,
+        gloves || skin,
         { segments: 10 },
       );
     }
@@ -780,28 +805,40 @@ export function buildModel(profile, items) {
         ],
         3,
       ),
-      skin,
+      gloves || skin,
       { segments: 10 },
     );
   }
 
   if (coat) {
     const extra = /kaban|palto|trenç/.test(name(coat)) ? 14 : 0;
-    const length = Math.max(topLength(coatCut, 66) + (coatCut ? 0 : extra), extra ? 80 : 0);
+    const closed = coat.shape?.front === 'closed';
+    const own = Math.max(topLength(coat, 66) + (coatCut ? 0 : extra), extra && !coat.shape ? 80 : 0);
+    // A zipped coat tucks away a top that is only a little longer. A clearly longer one shows.
+    const length = closed && lengthTop - own < 10 ? Math.max(own, lengthTop + 1.5) : own;
     const rows = shell(coat, Math.max(1.2, fit(coatCut)), length, 2.6).map(([y, w, d]) => [
       y,
       w,
       d + (y < 142 ? 0.9 : 0.4),
     ]);
     const vAt = (y) => clamp((neck - y) / length, 0, 1);
-    loft(rows, coat, { gap: 0.44, fold: 0.24, map: 'coat', segments: 48, box: 0.93, vAt, dip: 2 });
-    const lining = darker(coatCut?.hex || coat.color_hex, 0.5);
+    // A coat that is zipped up in its photo is worn zipped up, so its own front stays visible.
+    loft(closed ? lip(rows) : rows, coat, {
+      gap: closed ? 0 : 0.44,
+      fold: 0.24,
+      map: closed ? 'torso' : coat.shape?.front === 'open' ? 'open' : 'coat',
+      segments: 48,
+      box: 0.93,
+      vAt,
+      dip: closed ? 3 : 2,
+    });
+    const lining = darker(mainColor(coat), 0.5);
     loft(
       rows.map(([y, w, d]) => [y, w - 0.55, d - 0.55]),
       lining,
-      { gap: 0.44, segments: 40, box: 0.93, dip: 2 },
+      { gap: closed ? 0 : 0.44, segments: 40, box: 0.93, dip: closed ? 3 : 2 },
     );
-    for (const side of [-1, 1])
+    for (const side of closed ? [] : [-1, 1])
       loft(
         rows.map(([y, w, d]) => [
           y - 2 * Math.cos(0.44) * Math.exp((y - neck) / 3.6),
@@ -810,24 +847,42 @@ export function buildModel(profile, items) {
           side * (w - 0.2) * Math.sin(0.44) ** 0.93,
           (d - 0.2) * Math.cos(0.44) ** 0.93,
         ]),
-        darker(coatCut?.hex || coat.color_hex, 0.72),
+        darker(mainColor(coat), 0.72),
         { segments: 8 },
       );
   }
 
   // ---- Remaining accessories ----
   for (const accessory of accessories.filter((c) => c !== cap && c !== glasses)) {
-    if (/saat|bilek/.test(name(accessory))) {
-      const [x, y, z, r] = armRow(0.97);
+    const slot = accessorySlot(accessory);
+    // Gloves are drawn with the hands. A zipped coat covers a necklace.
+    if (slot === 'gloves' || (slot === 'necklace' && coat?.shape?.front === 'closed')) continue;
+    if (slot === 'watch' || slot === 'bracelet') {
+      // The watch sits on one wrist and the bracelet on the other, just below the cuff.
+      const side = slot === 'watch' ? 1 : -1;
+      const [x, y, z, r] = armRow(1);
+      const thick = slot === 'watch' ? 0.9 : 0.5;
       tube(
         [
-          [x, y - 1, z, r + 1.1, r + 1.2],
-          [x, y + 1.2, z - 0.1, r + 1.1, r + 1.2],
+          [side * x, y - 1.2 - thick, z + 0.3, r + 0.75, r + 0.85],
+          [side * x, y - 1.2 - thick * 0.5, z + 0.25, r + 1.05, r + 1.15],
+          [side * x, y - 1.2 + thick * 0.5, z + 0.15, r + 1.05, r + 1.15],
+          [side * x, y - 1.2 + thick, z + 0.1, r + 0.75, r + 0.85],
         ],
         accessory,
+        { segments: 24 },
       );
-      oval(x + r * 0.3, y, z + r + 1.1, 1.8, 1.8, 0.7, accessory);
-    } else if (/atkı|şal/.test(name(accessory)))
+      if (slot === 'watch') {
+        oval(side * (x + 0.5), y - 1.2, z + r + 1.1, 1.9, 1.9, 0.6, accessory);
+        oval(side * (x + 0.5), y - 1.2, z + r + 1.55, 1.45, 1.45, 0.3, '#F3F1EE');
+      }
+    } else if (slot === 'ring')
+      tube(
+        [-0.35, 0.35].map((d) => [-(reach + 0.63), wristY - 9.4 + d, 5.1, 1.02, 1.08]),
+        accessory,
+        { segments: 14 },
+      );
+    else if (slot === 'scarf')
       loft(
         curve(
           [
@@ -841,7 +896,7 @@ export function buildModel(profile, items) {
         accessory,
         { map: 'item', fold: 0.5 },
       );
-    else if (/kemer/.test(name(accessory)))
+    else if (slot === 'belt')
       loft(
         [belt - 3, belt + 0.4].map((y) => {
           const [w, d] = bodyAt(y);
@@ -849,9 +904,20 @@ export function buildModel(profile, items) {
         }),
         accessory,
       );
-    else if (/kolye/.test(name(accessory)))
-      oval(0, 136, bodyAt(136)[1] + easeTop * 0.6 + 1, 1.2, 1.5, 0.6, accessory);
-    else if (/küpe/.test(name(accessory)))
+    else if (slot === 'necklace') {
+      // A chain from the sides of the neck down to a pendant on the chest, over the clothes.
+      const chain = Array.from({ length: 21 }, (_, i) => {
+        const t = -1 + i / 10;
+        const y = 149.4 - 12 * (1 - Math.abs(t) ** 1.7);
+        const x = 7.2 * Math.sin((t * Math.PI) / 2);
+        const [w, d] = profileAt(topRows, y);
+        const front = d * Math.sqrt(Math.max(0, 1 - (x / w) ** 2)) + (y > 146 ? 0.9 : 1.1);
+        return [x, y, front, 0.34, 0.34];
+      });
+      tube(chain, accessory, { segments: 8 });
+      const [, y, z] = chain[10];
+      oval(0, y - 1.3, z + 0.1, 1.1, 1.4, 0.5, accessory);
+    } else if (slot === 'earrings')
       for (const s of [-1, 1]) oval(7.6 * s, 158.4, -0.5, 0.7, 1.1, 0.6, accessory);
     else
       loft(
@@ -880,14 +946,18 @@ export function buildModel(profile, items) {
 
   return {
     scale,
+    marks: { neck: 143, wrist: wristY + 4, hand: hip + 4, belt, ankle: 12 },
     groups: Array.from(groups, ([uri, { size, parts }]) => {
       const vertices = new Float32Array(size);
       let offset = 0;
-      for (const part of parts) {
-        vertices.set(part, offset);
-        offset += part.length;
+      // Which garment each run of triangles belongs to, so a tap can be traced back to it.
+      const owners = [];
+      for (const { out, category } of parts) {
+        vertices.set(out, offset);
+        offset += out.length;
+        owners.push([offset, category]);
       }
-      return { uri, vertices };
+      return { uri, vertices, owners };
     }),
   };
 }

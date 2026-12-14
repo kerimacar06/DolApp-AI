@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CATEGORY_LABELS } from '../theme';
+import { putOn } from '../services/garmentTypes';
 
 export function useItemPicker(recommendedOutfit, clothes = [], applyItemsUpdate) {
   const [pickerModalVisible, setPickerModalVisible] = useState(false);
@@ -34,11 +35,13 @@ export function useItemPicker(recommendedOutfit, clothes = [], applyItemsUpdate)
   };
 
   // Parça ekleme modalını aç (Ekleme modu)
-  const openAddPicker = () => {
+  const openAddPicker = (category) => {
     const addable = getAddableCategories();
     setPickerMode('add');
     setPickerItemIndex(null);
-    if (addable.length === 1) {
+    if (category) {
+      setPickerCategory(category);
+    } else if (addable.length === 1) {
       setPickerCategory(addable[0].id);
     } else {
       setPickerCategory(null);
@@ -71,7 +74,7 @@ export function useItemPicker(recommendedOutfit, clothes = [], applyItemsUpdate)
       await applyItemsUpdate(newSelectedItems);
     } else {
       setPickerModalVisible(false);
-      const newSelectedItems = [...recommendedOutfit.selectedItems, selectedCloth];
+      const newSelectedItems = putOn(recommendedOutfit.selectedItems, selectedCloth);
       await applyItemsUpdate(newSelectedItems);
     }
   };

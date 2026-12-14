@@ -1,6 +1,5 @@
 import * as FileSystem from 'expo-file-system/legacy';
-import { removeBackground } from './removeBg';
-import { analyzeGarmentWithGemini } from './gemini';
+import { prepareGarment } from './prepareGarment';
 import { uploadClothAssets, addCloth, isSupabaseConfigured } from './supabase';
 import { normalizeGarmentForm } from './garmentFormData';
 
@@ -41,14 +40,17 @@ export const processGarment = async (uri, onStep = () => {}) => {
 
   let cleanUri = uri;
   let removed = false;
+  let analyzing = false;
   try {
     onStep('background');
-    const bg = await removeBackground(uri);
-    cleanUri = bg.uri;
-    removed = bg.removed;
-
-    onStep('analyzing');
-    const tags = await analyzeGarmentWithGemini(cleanUri);
+    const { tags } = await prepareGarment(uri, {
+      onCleaned: (bg) => {
+        cleanUri = bg.uri;
+        removed = bg.removed;
+        if (!analyzing) onStep('analyzing');
+        analyzing = true;
+      },
+    });
     if (!tags) {
       onStep('needs_review');
       return { status: 'needs_review', cleanUri, removed, originalUri: uri };

@@ -64,19 +64,29 @@ describe('kıyafet analizi (analyzeGarmentWithGemini)', () => {
     expect(await gemini.analyzeGarmentWithGemini('file:///foto.jpg')).toBeNull();
   });
 
-  test('JSON yanıt istenir ve ilk model 25 sn zaman aşımıyla çağrılır', async () => {
+  test('JSON yanıt istenir ve ilk model 20 sn zaman aşımıyla çağrılır', async () => {
     mockResponses = ['{"category":"top"}'];
     await gemini.analyzeGarmentWithGemini('file:///foto.jpg');
     expect(mockCalls[0].params.generationConfig.responseMimeType).toBe('application/json');
-    expect(mockCalls[0].timeout).toBe(25000);
+    expect(mockCalls[0].timeout).toBe(20000);
   });
 
-  test('ana model 503 verirse yedek modele geçilir', async () => {
+  test('hızlı model 503 verirse ana modele geçilir', async () => {
     mockResponses = [fetchError(503), '{"category":"shoes"}'];
     const tags = await gemini.analyzeGarmentWithGemini('file:///foto.jpg');
-    expect(mockCalls.map((c) => c.model)).toEqual(['gemini-3.5-flash', 'gemini-3.5-flash-lite']);
-    expect(mockCalls[1].timeout).toBe(35000);
+    expect(mockCalls.map((c) => c.model)).toEqual(['gemini-3.5-flash-lite', 'gemini-3.5-flash']);
+    expect(mockCalls[1].timeout).toBe(25000);
     expect(tags.category).toBe('shoes');
+  });
+
+  test('liste içinde gelen yanıt da okunur, kalıp bilgisi avatara taşınır', async () => {
+    mockResponses = ['[{"category":"outerwear","subcategory":"Şişme Mont","sleeves":"long","length":"hip","front":"closed","hood":true,"top_side":"left"}]'];
+    const tags = await gemini.analyzeGarmentWithGemini('file:///foto.jpg');
+    expect(tags).toEqual(expect.objectContaining({
+      category: 'outerwear', top_side: 'left',
+      shape: { sleeves: 'long', length: 'hip', front: 'closed', hood: true },
+    }));
+    expect(mockCalls[0].params.generationConfig.responseSchema.required).toContain('category');
   });
 
   test('400 gibi kalıcı hatada yedek model denenmez, null döner', async () => {

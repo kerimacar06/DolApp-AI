@@ -1,3 +1,4 @@
+import { putOn } from './src/services/garmentTypes';
 import 'react-native-url-polyfill/auto';
 import React, { useState } from 'react';
 import { View, StatusBar, AppState } from 'react-native';
@@ -22,6 +23,8 @@ import WardrobeScreen from './src/screens/WardrobeScreen';
 import AddGarmentScreen from './src/screens/AddGarmentScreen';
 import HistoryScreen from './src/screens/HistoryScreen';
 import ItemPickerModal from './src/components/ItemPickerModal';
+import AccountModal from './src/components/AccountModal';
+import { useAccount } from './src/hooks/useAccount';
 
 export default function App() {
   const [ready, error] = useFonts({
@@ -71,6 +74,8 @@ export default function App() {
 
 function Closet({ profile, save }) {
   const [editing, setEditing] = useState(false);
+  const { name, image, saveAccount } = useAccount();
+  const [accountOpen, setAccountOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('outfit'); // 'outfit' | 'wardrobe' | 'add' | 'history'
   const [selectedCategory, setSelectedCategory] = useState('all');
 
@@ -153,7 +158,9 @@ function Closet({ profile, save }) {
       <Header
         active={activeTab}
         go={setActiveTab}
-        demo={!isSupabaseConfigured()}
+        name={name}
+        image={image}
+        onProfile={() => setAccountOpen(true)}
         progress={batchUpload.isBatchProcessing ? batchUpload.batchProgressText : null}
       />
       <View style={{ flex: 1 }}>
@@ -203,13 +210,8 @@ function Closet({ profile, save }) {
                 ? null
                 : (item) => {
                     const old = recommendedOutfit?.selectedItems || [];
-                    if (!old.some((c) => c.id === item.id)) {
-                      const same = (c) =>
-                        c.category === item.category &&
-                        (c.category !== 'accessory' || c.subcategory === item.subcategory);
-                      const next = old.some(same) ? old.map((c) => (same(c) ? item : c)) : [...old, item];
-                      applyItemsUpdate(next);
-                    }
+                    const next = putOn(old, item);
+                    if (next !== old) applyItemsUpdate(next);
                     setActiveTab('outfit');
                   }
             }
@@ -244,6 +246,15 @@ function Closet({ profile, save }) {
       </View>
 
       <Navigation active={activeTab} go={setActiveTab} busy={batchUpload.isBatchProcessing} />
+
+      {accountOpen && (
+        <AccountModal
+          name={name}
+          image={image}
+          onSave={saveAccount}
+          onClose={() => setAccountOpen(false)}
+        />
+      )}
 
       {/* Parça Seçici Modal */}
       <ItemPickerModal

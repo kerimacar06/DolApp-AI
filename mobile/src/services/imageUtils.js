@@ -60,3 +60,37 @@ export const createThumbnail = async (uri) => {
     }
   }
 };
+
+/**
+ * Telefon fotoğrafını, uzun kenarı `size` piksel olan dik bir JPEG'e küçültür.
+ * Zaten küçükse boyutu korunur; küçültülemezse özgün adres döner.
+ */
+export const shrinkPhoto = async (uri, size = 1024) => {
+  try {
+    const photo = await ImageManipulator.manipulate(uri).renderAsync();
+    const context = ImageManipulator.manipulate(photo);
+    if (Math.max(photo.width, photo.height) > size) {
+      context.resize(photo.width >= photo.height ? { width: size } : { height: size });
+    }
+    const image = await context.renderAsync();
+    const { uri: small } = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.85 });
+    return small;
+  } catch (err) {
+    console.warn('Fotoğraf küçültülemedi:', err.message || err);
+    return uri;
+  }
+};
+
+/** Fotoğrafı saat yönünde çevirir. Çevrilemezse özgün adres döner. */
+export const rotatePhoto = async (uri, degrees, transparent) => {
+  try {
+    const image = await ImageManipulator.manipulate(uri).rotate(degrees).renderAsync();
+    const saved = await image.saveAsync(
+      transparent ? { format: SaveFormat.PNG } : { format: SaveFormat.JPEG, compress: 0.9 },
+    );
+    return saved.uri;
+  } catch (err) {
+    console.warn('Fotoğraf çevrilemedi:', err.message || err);
+    return uri;
+  }
+};

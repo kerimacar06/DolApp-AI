@@ -8,7 +8,7 @@ import {
   getPreferenceSignals,
   getOutfitState,
 } from '../services/supabase';
-import { recommendOutfitWithGemini, explainOutfitWithGemini } from '../services/gemini';
+import { recommendOutfitWithGemini, describeOutfitByRules } from '../services/gemini';
 import { saveDailyOutfit, loadDailyOutfit } from '../services/cache';
 
 export function useOutfit(clothes = [], weather = null, loadingWeather = false, activeTab = 'outfit') {
@@ -40,7 +40,7 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
     setExplanationUpdating(false);
   };
 
-  // Art arda düzenlemelerde AI kotası harcanmasın diye yalnızca son düzenlemeden sonra istek atılır
+  // Her parça değişiminde AI'a sorulmaz: ücretsiz günlük kota fotoğraf tanımaya ve yeni önerilere kalsın
   const scheduleExplanationRefresh = (items) => {
     clearTimeout(explainTimer.current);
     const requestId = ++explainRequest.current;
@@ -49,8 +49,8 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
       return;
     }
     setExplanationUpdating(true);
-    explainTimer.current = setTimeout(async () => {
-      const explanation = await explainOutfitWithGemini(items, weather);
+    explainTimer.current = setTimeout(() => {
+      const explanation = describeOutfitByRules(items, weather);
       if (requestId !== explainRequest.current) return; // bu arada yeni bir düzenleme ya da öneri geldi
       setExplanationUpdating(false);
 
@@ -86,7 +86,7 @@ export function useOutfit(clothes = [], weather = null, loadingWeather = false, 
           styling_tips: texts.styling_tips,
         }).catch((err) => console.warn('Kombin açıklaması kaydedilemedi:', err.message || err));
       }
-    }, 1500);
+    }, 300);
   };
 
   useEffect(() => () => clearTimeout(explainTimer.current), []);

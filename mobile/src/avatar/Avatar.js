@@ -3,6 +3,11 @@ import { View, Text } from 'react-native';
 import { GLView } from 'expo-gl';
 import { photoKey, readPhoto } from './photo';
 import { buildModel } from './model';
+import { pickCategory } from './pick';
+import { accessorySlot } from '../services/garmentTypes';
+
+const RATIO = 0.63; // width of the view divided by its height
+const FLAT = ['bag', 'scarf', 'other']; // accessories that show their photo
 
 const vertex = `
 attribute vec3 pos,normal,color,uv;
@@ -118,7 +123,7 @@ function renderer(gl) {
     }
     gl.endFrameEXP();
   }
-  // Textures stay on the GPU while a garment is worn, so zooming and swapping stay quick.
+  // Textures stay on the GPU while a garment is worn, so swapping stays quick.
   const textures = new Map();
   function textureFor(uri) {
     if (textures.has(uri)) return textures.get(uri);
@@ -143,22 +148,11 @@ function renderer(gl) {
     for (const p of parts) gl.deleteBuffer(p.buffer);
     parts = [];
   }
-  function frame(model, focus) {
-    const framing = {
-      top: [116, 1.68],
-      outerwear: [117, 1.62],
-      bottom: [56, 1.53],
-      shoes: [24, 2.4],
-      accessory: [141, 1.65],
-    };
-    const [y, z] = framing[focus] || [89, model.scale];
-    gl.uniform1f(centerY, y);
-    gl.uniform1f(zoom, z);
-  }
-  function update(model, focus) {
+  function update(model) {
     if (!live) return;
     clear();
-    frame(model, focus);
+    gl.uniform1f(centerY, 89);
+    gl.uniform1f(zoom, model.scale);
     const used = new Set();
     for (const { uri, vertices } of model.groups) {
       const buffer = gl.createBuffer();
@@ -188,10 +182,13 @@ function renderer(gl) {
   };
 }
 
-export default function Avatar({ profile, items, focus }) {
+export default function Avatar({ profile, items, onPick }) {
   const engine = useRef(null),
     yaw = useRef(-0.21),
     initial = useRef(0),
+    touch = useRef(null),
+    size = useRef(null),
+    model = useRef(null),
     drawn = useRef(false);
   const [ready, setReady] = useState(false),
     [failed, setFailed] = useState(false);
@@ -200,14 +197,19 @@ export default function Avatar({ profile, items, focus }) {
   useEffect(() => {
     if (!ready) return;
     let active = true;
-    const draw = (rows) => engine.current?.update(buildModel(profile, rows), focus);
+    const draw = (rows) => {
+      model.current = buildModel(profile, rows);
+      engine.current?.update(model.current);
+    };
     // Show the body straight away. The photos follow as soon as they are read.
     if (!drawn.current) draw(items);
     drawn.current = true;
     const load = async (item) => {
-      if (item.category === 'accessory' && /gözlü|saat|küpe|kolye/i.test(item.subcategory || ''))
-        return item;
-      const options = { legs: item.category === 'bottom' };
+      if (item.category === 'accessory' && !FLAT.includes(accessorySlot(item))) return item;
+      const options = {
+        legs: item.category === 'bottom',
+        lean: item.category === 'top' || item.category === 'outerwear',
+      };
       for (const key of new Set([photoKey(item), item.thumb_url].filter(Boolean)))
         try {
           const { uri, cut } = await readPhoto(key, options);
@@ -223,25 +225,55 @@ export default function Avatar({ profile, items, focus }) {
     return () => {
       active = false;
     };
-  }, [ready, profile, items, focus]);
+  }, [ready, profile, items]);
+
+  // A short touch that stays in place selects what is under the finger. Anything else turns.
+  const release = (e) => {
+    const start = touch.current;
+    touch.current = null;
+    if (!onPick || !start || start.moved || Date.now() - start.time > 500) return;
+    if (!size.current || !model.current) return;
+    const { width, height } = size.current,
+      view = height * RATIO;
+    const x = ((e.nativeEvent.locationX - (width - view) / 2) / view) * 2 - 1,
+      y = 1 - (e.nativeEvent.locationY / height) * 2;
+    const category = pickCategory(model.current, { x, y, angle: yaw.current, aspect: 1 / RATIO });
+    if (category) onPick(category);
+  };
   return (
     <View
       style={{ flex: 1, alignItems: 'center' }}
       accessible
-      accessibilityLabel="3D avatar, döndürmek için yana sürükle"
+      accessibilityLabel="3D avatar. Döndürmek için yana sürükle, değiştirmek istediğin parçaya dokun"
+      onLayout={(e) => {
+        size.current = e.nativeEvent.layout;
+      }}
       onStartShouldSetResponder={() => true}
       onResponderGrant={(e) => {
-        initial.current = e.nativeEvent.pageX;
+        const { pageX, pageY } = e.nativeEvent;
+        initial.current = pageX;
+        touch.current = { x: pageX, y: pageY, time: Date.now(), moved: false };
       }}
       onResponderMove={(e) => {
         const x = e.nativeEvent.pageX;
+        const start = touch.current;
+        if (start && !start.moved) {
+          // Fingers tremble. Do not turn until it is clearly a drag.
+          if (Math.hypot(x - start.x, e.nativeEvent.pageY - start.y) < 7) return;
+          start.moved = true;
+          initial.current = x;
+        }
         yaw.current += (x - initial.current) * 0.018;
         initial.current = x;
         engine.current?.draw(yaw.current);
       }}
+      onResponderRelease={release}
+      onResponderTerminate={() => {
+        touch.current = null;
+      }}
     >
       <GLView
-        style={{ height: '100%', aspectRatio: 0.63 }}
+        style={{ height: '100%', aspectRatio: RATIO }}
         pointerEvents="none"
         onContextCreate={(gl) => {
           try {

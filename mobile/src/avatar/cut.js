@@ -42,6 +42,54 @@ function findBackground({ data, width: w, height: h, channels }) {
   return { outside, alpha };
 }
 
+// Clothes are symmetrical, so the angle at which the silhouette mirrors best onto itself is
+// its lean. Returns the clockwise turn, in degrees, that stands it upright, or 0 when unsure.
+function findTilt(outside, w, left, right, top, bottom) {
+  const points = [];
+  const step = Math.max(2, Math.round((right - left) / 60));
+  let cx = 0,
+    cy = 0;
+  for (let y = top; y < bottom; y += step)
+    for (let x = left; x < right; x += step)
+      if (!outside[y * w + x]) {
+        points.push([x, y]);
+        cx += x;
+        cy += y;
+      }
+  cx /= points.length;
+  cy /= points.length;
+  const match = (degrees) => {
+    // Axis of a garment that leans by this angle, and its mirror image across that axis.
+    const a = (degrees * Math.PI) / 180,
+      nx = Math.cos(a),
+      ny = -Math.sin(a);
+    let best = 0;
+    for (const shift of [-0.04, -0.02, 0, 0.02, 0.04]) {
+      let same = 0;
+      for (const [x, y] of points) {
+        const d = 2 * ((x - cx) * nx + (y - cy) * ny - shift * (right - left));
+        const mx = Math.round(x - d * nx),
+          my = Math.round(y - d * ny);
+        if (mx >= left && mx < right && my >= top && my < bottom && !outside[my * w + mx]) same++;
+      }
+      best = Math.max(best, same / points.length);
+    }
+    return best;
+  };
+  const upright = match(0);
+  let angle = 0,
+    score = upright;
+  for (let d = -32; d <= 32; d += 2) {
+    const m = match(d);
+    if (m > score) {
+      score = m;
+      angle = d;
+    }
+  }
+  // At the end of the search range the real angle is unknown.
+  return score > 0.88 && score > upright + 0.05 && Math.abs(angle) < 30 ? angle : 0;
+}
+
 // Samples a sleeve in slices across its own axis, so a stripe on a sleeve that is
 // spread out in the photo still runs around the arm on the avatar.
 function traceSleeve(points, side, shoulder, torso, w, h) {
@@ -108,9 +156,10 @@ function traceSleeve(points, side, shoulder, torso, w, h) {
 }
 
 // legs: the garment is worn on the legs, so its lower half may be two separate tubes.
+// lean: also find out how far an upper garment leans in the photo.
 export function traceCut(
   { data, width: w, height: h, channels = 4, depth = 8 },
-  { legs: isBottom = false } = {},
+  { legs: isBottom = false, lean = false } = {},
 ) {
   const n = w * h;
   if (depth !== 8 || channels < 3 || w < 12 || h < 12) return null;
@@ -236,6 +285,16 @@ export function traceCut(
     }
   }
   const half = torso / 2;
+  // A hood or a high collar stands above the shoulders. The panel on the chest starts below it.
+  let shoulderLine = 0;
+  if (!isBottom && !flaring)
+    for (let v = 0.01; v < 0.4; v += 0.01)
+      if (wide(v) > torso * 0.82) {
+        shoulderLine = v;
+        break;
+      }
+  const lift = clamp(shoulderLine - 0.1, 0, 0.25);
+  const tilt = !lean ? 0 : findTilt(outside, w, left, right, top, bottom);
   // Sleeves can reach below the hem. The body ends where its own column of fabric ends.
   let bodyEnd = 1;
   if (!split)
@@ -324,7 +383,9 @@ export function traceCut(
     ratio: width / height,
     aspect: w / h,
     // Flat measurements in pixels of the same scale, for lengths and fit.
-    torso: torso / (height * bodyEnd),
+    torso: torso / (height * (bodyEnd - lift)),
+    lift,
+    tilt,
     bodyEnd,
     flaring,
     waist: median(range(0.015, 0.06, total, 6)) / height,
@@ -381,21 +442,25 @@ export function panelUV(cut, panel, side, sin, v, front) {
     const [l, r] = between(cut.legs, v);
     return [mix(l[0], r[1], 0.5 + 0.465 * across), y(v), front];
   }
-  if (panel === 'torso' || panel === 'coat') {
+  if (panel === 'torso' || panel === 'coat' || panel === 'open') {
+    const lift = cut.lift || 0;
+    v = lift + v * (1 - lift);
     const [a, b] = between(cut.edges, v);
     if (front < 0) {
       // Fold the clean side strip once per half. This roughly keeps the scale of the pattern,
       // meets the front at the side seams and never repeats a chest print on the back.
       const d = (1 - Math.abs(across)) / 2;
       const t = d < 0.25 ? 0.065 + d * 0.88 : 0.285 - (d - 0.25) * 0.5;
-      const low = v < 0.32 ? 0.18 + v * 0.4375 : v;
+      const low = Math.max(lift + 0.08, v < 0.32 ? 0.18 + v * 0.4375 : v);
       const [c, e] = between(cut.edges, low);
       return [cut.clean < 0 ? mix(c, e, t) : mix(e, c, t), y(low * cut.bodyEnd), front];
     }
     let t = 0.5 + 0.472 * across;
-    if (panel === 'coat') {
+    if (panel === 'coat' || panel === 'open') {
+      // A coat that hangs open in the photo shows its lining in the middle. Skip that part.
+      const inner = panel === 'open' ? 0.16 : 0.006;
       const open = Math.max(0, (Math.abs(across) - 0.367) / 0.633);
-      t = 0.5 + Math.sign(across) * Math.max(0.006, open * 0.47);
+      t = 0.5 + Math.sign(across) * mix(inner, 0.47, open);
     }
     return [mix(a, b, t), y(v * cut.bodyEnd), front];
   }

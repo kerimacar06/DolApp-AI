@@ -47,7 +47,7 @@ export function Navigation({ active, go, busy }) {
   );
 }
 
-export function Header({ active, go, demo, progress }) {
+export function Header({ active, go, name, image, onProfile, progress }) {
   if (active === 'outfit') return null;
   if (active !== 'wardrobe')
     return (
@@ -59,16 +59,20 @@ export function Header({ active, go, demo, progress }) {
     );
   return (
     <View style={s.row}>
-      <Image
-        source={require('../../assets/style/avatar.png')}
-        style={{ width: 52, height: 52, borderRadius: 26 }}
-      />
-      <View style={{ flex: 1 }}>
-        <Text style={{ fontSize: 12, color: '#555157' }}>Merhaba</Text>
-        <Text style={{ fontWeight: '800', fontSize: 16, color: ink }}>
-          {progress || (demo ? 'Demo profili' : 'DolApp AI')}
-        </Text>
-      </View>
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityLabel="Profilim"
+        onPress={onProfile}
+        style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 }}
+      >
+        <Image source={image} style={{ width: 52, height: 52, borderRadius: 26 }} />
+        <View style={{ flex: 1 }}>
+          <Text style={{ fontSize: 12, color: '#555157' }}>Merhaba</Text>
+          <Text numberOfLines={1} style={{ fontWeight: '800', fontSize: 16, color: ink }}>
+            {progress || name || 'Adını ekle'}
+          </Text>
+        </View>
+      </TouchableOpacity>
       <Round icon={CalendarDays} label="Geçmiş ve planlar" onPress={() => go('history')} />
       <Round icon={Plus} label="Kıyafet ekle" onPress={() => go('add')} />
     </View>

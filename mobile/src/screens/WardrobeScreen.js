@@ -22,18 +22,12 @@ import {
   X,
   RotateCcw,
 } from 'lucide-react-native';
-import { CATEGORIES, PATTERN_LABELS } from '../theme';
+import { PATTERN_LABELS } from '../theme';
+import { WARDROBE_GROUPS, groupOf, typeOf, typesIn } from '../services/garmentTypes';
 import EditGarmentModal from '../components/EditGarmentModal';
 import ColorDot from '../components/ColorDot';
 import { SEASON_OPTIONS, STYLE_OPTIONS } from '../components/GarmentForm';
 import { getSeasons, getStyles } from '../services/garmentTags';
-
-const collections = [
-  { name: 'Günlük', style: 'casual', cover: 'demo-hoodie' },
-  { name: 'Şık', style: 'formal', cover: 'demo-polo' },
-  { name: 'Yazlık', season: 'summer', cover: 'demo-summer' },
-  { name: 'Spor', style: 'sporty', cover: 'demo-silver' },
-];
 
 const formatSavedAt = (isoString) => {
   if (!isoString) return '';
@@ -66,14 +60,26 @@ export default function WardrobeScreen({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedSeason, setSelectedSeason] = useState('all');
   const [selectedStyle, setSelectedStyle] = useState('all');
+  const [selectedType, setSelectedType] = useState('all');
 
   const [filters, setFilters] = useState(false);
   const [browse, setBrowse] = useState(false);
   const [gridHeight, setGridHeight] = useState(430);
 
+  const types = typesIn(clothes, selectedCategory);
+  // Seçili türün son parçası silinirse boş ekranda kalmamak için "Tümü"ne dönülür.
+  const type = types.includes(selectedType) ? selectedType : 'all';
+  const selectGroup = (id) => {
+    setSelectedType('all');
+    onSelectCategory(id);
+  };
+
   // Filtreler (Kategori VE Mevsim VE Tarz VE Arama)
   const filteredClothes = clothes.filter((c) => {
-    if (selectedCategory !== 'all' && c.category !== selectedCategory) {
+    if (selectedCategory !== 'all' && groupOf(c) !== selectedCategory) {
+      return false;
+    }
+    if (type !== 'all' && typeOf(c) !== type) {
       return false;
     }
     if (selectedSeason !== 'all' && !getSeasons(c).includes(selectedSeason)) {
@@ -106,7 +112,7 @@ export default function WardrobeScreen({
     setSearchQuery('');
     setSelectedSeason('all');
     setSelectedStyle('all');
-    onSelectCategory('all');
+    selectGroup('all');
   };
 
   return (
@@ -130,7 +136,7 @@ export default function WardrobeScreen({
         {!home && (
           <Round
             icon={ArrowLeft}
-            label="Stil kartlarına dön"
+            label="Kategorilere dön"
             onPress={() => {
               resetFilters();
               setBrowse(false);
@@ -174,20 +180,17 @@ export default function WardrobeScreen({
           contentContainerStyle={styles.collections}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => onRefresh(true)} />}
         >
-          {collections.map((group) => {
-            const matches = clothes.filter((c) =>
-              group.style ? getStyles(c).includes(group.style) : getSeasons(c).includes(group.season),
-            );
+          {WARDROBE_GROUPS.map((group) => {
+            const matches = clothes.filter((c) => groupOf(c) === group.id);
             const cover = matches.find((c) => c.id === group.cover) || matches[0];
             return (
               <TouchableOpacity
-                key={group.name}
+                key={group.id}
                 accessibilityRole="button"
                 style={[styles.collection, { height: Math.max(160, Math.min(320, (gridHeight - 18) / 2)) }]}
                 onPress={() => {
                   setBrowse(true);
-                  setSelectedStyle(group.style || 'all');
-                  setSelectedSeason(group.season || 'all');
+                  selectGroup(group.id);
                 }}
               >
                 {cover ? (
@@ -198,8 +201,11 @@ export default function WardrobeScreen({
                   </View>
                 )}
                 <View style={styles.caption}>
-                  <Text style={{ fontWeight: '800', fontSize: 16 }}>{group.name}</Text>
-                  <Text style={{ color: '#514955', fontSize: 13 }}>{matches.length} parça</Text>
+                  <Text style={{ fontWeight: '800', fontSize: 16 }}>{group.label}</Text>
+                  <Text style={styles.hint} numberOfLines={1} adjustsFontSizeToFit>
+                    {group.hint}
+                  </Text>
+                  <Text style={styles.hint}>{matches.length} parça</Text>
                 </View>
               </TouchableOpacity>
             );
@@ -220,14 +226,14 @@ export default function WardrobeScreen({
                   style={{ flexGrow: 0 }}
                   contentContainerStyle={styles.categoryScrollContent}
                 >
-                  {CATEGORIES.map((cat) => (
+                  {[{ id: 'all', label: 'Tümü' }, ...WARDROBE_GROUPS].map((cat) => (
                     <TouchableOpacity
                       key={cat.id}
                       style={[
                         styles.categoryPill,
                         selectedCategory === cat.id && styles.categoryPillActive,
                       ]}
-                      onPress={() => onSelectCategory(cat.id)}
+                      onPress={() => selectGroup(cat.id)}
                     >
                       <Text
                         style={[
@@ -333,11 +339,31 @@ export default function WardrobeScreen({
               </View>
             </>
           )}
+          {types.length > 0 && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ flexGrow: 0, marginVertical: 8 }}
+              contentContainerStyle={styles.categoryScrollContent}
+            >
+              {['all', ...types].map((t) => (
+                <TouchableOpacity
+                  key={t}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: type === t }}
+                  style={[styles.categoryPill, type === t && styles.categoryPillActive]}
+                  onPress={() => setSelectedType(t)}
+                >
+                  <Text style={[styles.categoryPillText, type === t && styles.categoryPillTextActive]}>
+                    {t === 'all' ? 'Tümü' : t}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          )}
           <View style={styles.wardrobeInfoRow}>
             <Text style={styles.wardrobeCountText}>
-              {[...STYLE_OPTIONS, ...SEASON_OPTIONS].find(
-                (o) => o.id === selectedStyle || o.id === selectedSeason,
-              )?.label || 'Gardırop'}{' '}
+              {WARDROBE_GROUPS.find((g) => g.id === selectedCategory)?.label || 'Gardırop'}{' '}
               · {filteredClothes.length} parça
             </Text>
             {hasActiveFilters && (
@@ -489,6 +515,7 @@ const styles = StyleSheet.create({
     rowGap: 16,
     paddingBottom: 12,
   },
+  hint: { color: '#514955', fontSize: 12, paddingHorizontal: 8 },
   collection: { backgroundColor: 'white', width: '48%', borderRadius: 30, padding: 3 },
   cover: { width: '87%', alignSelf: 'center', flex: 1, marginVertical: 10 },
   caption: {

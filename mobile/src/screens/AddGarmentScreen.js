@@ -25,8 +25,7 @@ import {
 } from 'lucide-react-native';
 
 import { addCloth, uploadClothAssets, isSupabaseConfigured } from '../services/supabase';
-import { removeBackground } from '../services/removeBg';
-import { analyzeGarmentWithGemini } from '../services/gemini';
+import { prepareGarment } from '../services/prepareGarment';
 import { PIPELINE_STEPS } from '../services/garmentPipeline';
 import { INITIAL_GARMENT_FORM } from '../theme';
 import GarmentForm, { normalizeGarmentForm } from '../components/GarmentForm';
@@ -37,6 +36,8 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
   const [isBgRemoved, setIsBgRemoved] = useState(true);
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingStatus, setProcessingStatus] = useState('');
+  const [isTagging, setIsTagging] = useState(false);
+  const [needsRetry, setNeedsRetry] = useState(false);
   const [garmentForm, setGarmentForm] = useState(INITIAL_GARMENT_FORM);
 
   const {
@@ -73,6 +74,8 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
     if (!result.canceled && result.assets && result.assets.length > 0) {
       const uri = result.assets[0].uri;
       setPickedImage(uri);
+      setProcessedImage(null);
+      setIsBgRemoved(true);
       processNewGarment(uri);
     }
   };
@@ -126,38 +129,42 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
     }
   };
 
-  // Arka plan silme ve Gemini ile analiz süreci
+  const applyTags = (tags) => {
+    setIsTagging(false);
+    setProcessingStatus('Arka plan temizleniyor...');
+    if (!tags) {
+      setGarmentForm(INITIAL_GARMENT_FORM);
+      setNeedsRetry(true);
+      return;
+    }
+    setGarmentForm({
+      category: tags.category || 'top',
+      subcategory: tags.subcategory || 'Kıyafet',
+      primary_color: tags.primary_color || 'Bilinmiyor',
+      color_hex: tags.color_hex || '#3B82F6',
+      secondary_color: tags.secondary_color || '',
+      secondary_color_hex: tags.secondary_color_hex || '',
+      pattern: tags.pattern || 'solid',
+      seasons: tags.seasons || INITIAL_GARMENT_FORM.seasons,
+      styles: tags.styles || INITIAL_GARMENT_FORM.styles,
+      shape: tags.shape,
+    });
+  };
+
+  // Arka plan silme ve AI analizi birlikte çalışır; hangisi önce biterse ekrana o gelir.
   const processNewGarment = async (uri) => {
     setIsProcessing(true);
+    setIsTagging(true);
+    setNeedsRetry(false);
+    setProcessingStatus('Kıyafet inceleniyor...');
     try {
-      // 1. Adım: Arka planı temizle
-      setProcessingStatus('1/2: Arka plan temizleniyor...');
-      const bgRes = await removeBackground(uri);
-      const cleanUri = bgRes?.uri || bgRes;
-      const removed = bgRes && typeof bgRes === 'object' ? Boolean(bgRes.removed) : true;
-      setProcessedImage(cleanUri);
-      setIsBgRemoved(removed);
-
-      // 2. Adım: Gemini ile kıyafeti tanı
-      setProcessingStatus('2/2: Gemini AI kıyafeti ve renkleri inceliyor...');
-      const tags = await analyzeGarmentWithGemini(cleanUri);
-
-      if (!tags) {
-        setGarmentForm(INITIAL_GARMENT_FORM);
-        Alert.alert('AI Analizi Yapılamadı', 'Kıyafet bilgilerini aşağıdan elle girebilirsin.');
-      } else {
-        setGarmentForm({
-          category: tags.category || 'top',
-          subcategory: tags.subcategory || 'Kıyafet',
-          primary_color: tags.primary_color || 'Bilinmiyor',
-          color_hex: tags.color_hex || '#3B82F6',
-          secondary_color: tags.secondary_color || '',
-          secondary_color_hex: tags.secondary_color_hex || '',
-          pattern: tags.pattern || 'solid',
-          seasons: tags.seasons || INITIAL_GARMENT_FORM.seasons,
-          styles: tags.styles || INITIAL_GARMENT_FORM.styles,
-        });
-      }
+      await prepareGarment(uri, {
+        onTags: applyTags,
+        onCleaned: (bg) => {
+          setProcessedImage(bg.uri);
+          setIsBgRemoved(bg.removed);
+        },
+      });
     } catch {
       Alert.alert(
         'Analiz Uyarısı',
@@ -165,6 +172,7 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
       );
     } finally {
       setIsProcessing(false);
+      setIsTagging(false);
       setProcessingStatus('');
     }
   };
@@ -209,6 +217,7 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
           thumb_url: permanentUri,
           original_url: permanentUri,
           ...normalized,
+          shape: garmentForm.shape,
           id: String(Date.now()),
           created_at: new Date().toISOString(),
         };
@@ -232,6 +241,7 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
       setPickedImage(null);
       setProcessedImage(null);
       setIsBgRemoved(true);
+      setNeedsRetry(false);
       setGarmentForm(INITIAL_GARMENT_FORM);
       if (batchItems.length === 0 && typeof onSuccessNavigate === 'function') {
         onSuccessNavigate();
@@ -430,11 +440,18 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
         </View>
       )}
 
+      {needsRetry && !isProcessing && (
+        <TouchableOpacity style={styles.processingBanner} onPress={() => processNewGarment(pickedImage)}>
+          <RotateCcw size={18} color="#221C26" />
+          <Text style={styles.processingText}>AI kıyafeti tanıyamadı. Yeniden dene ya da elle doldur.</Text>
+        </TouchableOpacity>
+      )}
+
       {/* Önizleme Alanı */}
       {(processedImage || pickedImage) && (
         <View style={styles.previewContainer}>
           {isBgRemoved ? (
-            <Text style={styles.previewLabel}>Temizlenmiş Önizleme (PNG):</Text>
+            <Text style={styles.previewLabel}>{processedImage ? 'Arka plan silindi' : 'Fotoğrafın'}</Text>
           ) : (
             <Text style={styles.previewWarningLabel}>
               Arka plan silinemedi — orijinal fotoğraf kullanılacak
@@ -452,7 +469,7 @@ export default function AddGarmentScreen({ onGarmentAdded, onSuccessNavigate, ba
 
       {/* Ortak Kıyafet Formu */}
       <View style={styles.inputsSection}>
-        <GarmentForm value={garmentForm} onChange={setGarmentForm} disabled={isProcessing} />
+        <GarmentForm value={garmentForm} onChange={setGarmentForm} disabled={isTagging || (isProcessing && Boolean(processedImage))} />
 
         <TouchableOpacity
           style={[styles.saveGarmentBtn, isProcessing && { opacity: 0.6 }]}

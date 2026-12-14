@@ -5,6 +5,9 @@ import { PATTERN_OPTIONS } from '../theme';
 import { getSeasons, getStyles, normalizeSeasons, normalizeStyles } from './garmentTags';
 
 const GEMINI_MODELS = ['gemini-3.5-flash', 'gemini-3.5-flash-lite'];
+// Fotoğraf etiketlemede hızlı model önce denenir (~2 sn); ana model yoğunken 25 sn bekletebiliyor.
+// İki model de yoğunsa hızlı olan bir kez daha denenir.
+const TAGGING_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
 const GEMINI_API_KEY = process.env.EXPO_PUBLIC_GEMINI_API_KEY || '';
 
 const isGeminiConfigured = () => {
@@ -20,10 +23,10 @@ const getGenAI = () => {
 };
 
 // Modelleri sırayla deneyen zaman aşımlı yardımcı fonksiyon
-const generateWithFallback = async (genAI, request, timeouts = [30000]) => {
+const generateWithFallback = async (genAI, request, timeouts = [30000], { models = GEMINI_MODELS, schema } = {}) => {
   let lastError = null;
-  for (let i = 0; i < GEMINI_MODELS.length; i++) {
-    const modelName = GEMINI_MODELS[i];
+  for (let i = 0; i < models.length; i++) {
+    const modelName = models[i];
     const timeoutMs = Array.isArray(timeouts)
       ? (timeouts[i] !== undefined ? timeouts[i] : timeouts[timeouts.length - 1])
       : timeouts;
@@ -31,7 +34,10 @@ const generateWithFallback = async (genAI, request, timeouts = [30000]) => {
       const model = genAI.getGenerativeModel(
         {
           model: modelName,
-          generationConfig: { responseMimeType: 'application/json' },
+          generationConfig: {
+            responseMimeType: 'application/json',
+            ...(schema ? { responseSchema: schema } : {}),
+          },
         },
         { timeout: timeoutMs }
       );
@@ -60,7 +66,41 @@ const VALID_PATTERNS = PATTERN_OPTIONS.map((o) => o.id);
 const cleanText = (v) => (typeof v === 'string' ? v.trim() : '');
 const cleanHex = (v) => (typeof v === 'string' && HEX_REGEX.test(v.trim()) ? v.trim() : '');
 
-const normalizeTags = (raw) => {
+const oneOf = (...values) => ({ type: 'STRING', enum: values });
+const text = { type: 'STRING' };
+// Yanıtın biçimi model tarafında zorunlu tutulur; aksi halde alanlar eksik gelebiliyor.
+const TAG_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    category: oneOf(...VALID_CATEGORIES),
+    subcategory: text,
+    primary_color: text,
+    color_hex: text,
+    secondary_color: text,
+    secondary_color_hex: text,
+    pattern: oneOf(...VALID_PATTERNS),
+    seasons: { type: 'ARRAY', items: oneOf('spring', 'summer', 'autumn', 'winter') },
+    styles: { type: 'ARRAY', items: oneOf('casual', 'formal', 'sporty') },
+    sleeves: oneOf('none', 'short', 'long'),
+    length: oneOf('waist', 'hip', 'thigh', 'knee', 'ankle'),
+    front: oneOf('open', 'closed'),
+    hood: { type: 'BOOLEAN' },
+    top_side: oneOf('up', 'right', 'down', 'left'),
+  },
+  required: [
+    'category', 'subcategory', 'primary_color', 'color_hex', 'pattern', 'seasons', 'styles',
+    'sleeves', 'length', 'front', 'hood', 'top_side',
+  ],
+};
+
+// 3D avatarın kalıbı için: fotoğraftaki dış çizgiden her zaman anlaşılamayan bilgiler.
+const readShape = (raw) =>
+  raw.sleeves && raw.length
+    ? { sleeves: raw.sleeves, length: raw.length, front: raw.front, hood: raw.hood === true }
+    : undefined;
+
+const normalizeTags = (answer) => {
+  const raw = Array.isArray(answer) ? answer[0] : answer;
   if (!raw || typeof raw !== 'object') return null;
 
   const category = typeof raw.category === 'string' ? raw.category.toLowerCase().trim() : '';
@@ -88,6 +128,8 @@ const normalizeTags = (raw) => {
     // Bir kıyafet birden fazla mevsim/tarza ait olabilir; eski tekil biçim de kabul edilir
     seasons: normalizeSeasons(raw.seasons ?? raw.season),
     styles: normalizeStyles(raw.styles ?? raw.style),
+    shape: readShape(raw),
+    top_side: raw.top_side,
   };
 };
 
@@ -120,6 +162,7 @@ export const analyzeGarmentWithGemini = async (imageUri) => {
     }
 
     const prompt = `Bu kıyafet fotoğrafını incele ve moda uzmanı gibi analiz et.
+Yalnızca fotoğraftaki ana kıyafete bak; arka planı, zemini, askıyı ve giyen kişiyi yok say.
 Yalnızca ve yalnızca aşağıdaki JSON formatında saf bir JSON çıktısı ver (başka hiçbir metin veya markdown tırnağı yazma):
 {
   "category": "top" | "bottom" | "outerwear" | "shoes" | "accessory",
@@ -135,7 +178,13 @@ Yalnızca ve yalnızca aşağıdaki JSON formatında saf bir JSON çıktısı ve
 seasons: Kıyafetin rahatça giyilebileceği TÜM mevsimler (1–4 tane). Örn: kalın kazak ["autumn", "winter"], tişört ["spring", "summer"], kot pantolon dört mevsim ["spring", "summer", "autumn", "winter"].
 styles: Uygun olduğu TÜM tarzlar (1–3 tane): casual = günlük, formal = şık, sporty = spor. Örn: beyaz sneaker ["casual", "sporty"], blazer ceket ["formal", "casual"].
 Desen: solid = düz/tek renk, striped = çizgili, plaid = ekose/kareli, colorblock = büyük renk blokları (ör. iki renkli mont), patterned = baskılı/desenli (çiçekli, puantiyeli, grafik baskı).
-Küçük logo, düğme, fermuar ve dikiş ikinci renk sayılmaz; bu durumda secondary_color boş ve pattern "solid" olur.`;
+Küçük logo, düğme, fermuar ve dikiş ikinci renk sayılmaz; bu durumda secondary_color boş ve pattern "solid" olur.
+Mont, kaban, ceket, hırka, yelek "outerwear" kategorisidir; elbise "top" kategorisidir.
+sleeves: "none" kolsuz, "short" kısa kol, "long" uzun kol (katlanmış ya da gövdeye yapışık dursa da). Kolu olmayan türlerde "none".
+length: Giyildiğinde kıyafetin bittiği yer: "waist" bel, "hip" kalça, "thigh" uyluk, "knee" diz, "ankle" ayak bileği.
+front: Önü fotoğrafta açık duran mont, ceket, hırka "open"; fermuarı/düğmesi kapalıysa ya da önü açılmıyorsa "closed".
+hood: Kapüşonu varsa true.
+top_side: Fotoğrafta kıyafetin üst kısmı (yaka, kapüşon, bel) hangi kenara bakıyor: "up", "right", "down", "left".`;
 
     const result = await generateWithFallback(genAI, [
       prompt,
@@ -145,13 +194,14 @@ Küçük logo, düğme, fermuar ve dikiş ikinci renk sayılmaz; bu durumda seco
           mimeType: mimeType,
         },
       },
-    ], [25000, 35000]);
+    ], [20000, 25000, 20000], { models: TAGGING_MODELS, schema: TAG_SCHEMA });
 
     const responseText = result.response.text();
     // JSON bloğunu temizleme
     const cleanJson = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
-    const parsed = JSON.parse(cleanJson);
-    return normalizeTags(parsed);
+    const tags = normalizeTags(JSON.parse(cleanJson));
+    if (!tags) console.warn('Gemini yanıtı kullanılamadı:', cleanJson.slice(0, 200));
+    return tags;
   } catch (error) {
     console.warn('Gemini kıyafet analizi hatası:', error.message || error);
     return null;
@@ -424,7 +474,7 @@ Lütfen SADECE aşağıdaki JSON formatında yanıt ver (başka metin ekleme):
 };
 
 // AI yokken: yalnızca kombindeki parçalara dayanan, uydurma içermeyen kısa açıklama
-const describeOutfitByRules = (items, weather) => {
+export const describeOutfitByRules = (items, weather) => {
   const hasOuter = items.some((i) => i.category === 'outerwear');
   const lt = weather?.laterToday;
   const needsLayer = weather ? weather.temperature < 18 || weather.precipitation > 0 || Boolean(lt?.needsLayer) : false;
